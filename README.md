@@ -1,8 +1,26 @@
 # Memory.Vault
 
-A proposed local-first, portable memory system for AI conversations. Preserve your history, retrieve relevant context, and move between AI models without rebuilding your preferences from scratch.
+**Keep your conversations. Own your context.**
 
-**Status: design stage.** This repository currently documents the architecture; it does not yet provide a working application or verified encryption. No personal data is included.
+Experimental local-first browser archive for AI conversations. No account, API key, or hosted database required.
+
+## Quick start
+
+Download or clone this repository, then run `python -m http.server 8000 --bind 127.0.0.1` from its root and open http://localhost:8000 in a modern browser. Click **Load sample** to try it without private data.
+
+- Import supported ChatGPT conversation JSON or Memory.Vault backups.
+- Search messages and remove individual entries from the current session.
+- Export gzip-compressed AES-GCM encrypted backups with a passphrase (PBKDF2-SHA256, 600,000 iterations).
+- Reopen backups using the same passphrase. Reloading clears the session; no automatic persistent storage.
+- No external runtime dependencies or network API calls.
+
+## Test
+
+With Node.js 22+, run `node --test test.js`. GitHub Actions runs the same suite on pushes and pull requests. Browser testing and independent security review are pending. Use synthetic data only. JSON import is in-memory; ZIP files, attachments, active-branch selection, approved fact retrieval, automatic deletion across backups and model adapters are not yet supported. The encrypted payload is limited to 20 MiB uncompressed; input files are capped at 30 MiB. Removing a message does not modify existing backups.
+
+## Development blueprint
+
+The following design describes future capabilities, not implemented functionality.
 
 ## Goals
 
