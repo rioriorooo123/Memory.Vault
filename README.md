@@ -16,7 +16,7 @@ Download or clone this repository, then run `python -m http.server 8000 --bind 1
 
 ## Test
 
-With Node.js 22+, run `node --test test.js`. GitHub Actions runs the same suite on pushes and pull requests. Browser testing and independent security review are pending. Use synthetic data only. JSON import is in-memory; ZIP files, attachments, active-branch selection, approved fact retrieval, automatic deletion across backups and model adapters are not yet supported. The encrypted payload is limited to 20 MiB uncompressed; input files are capped at 30 MiB. Removing a message does not modify existing backups.
+With Node.js 22+, run `node --test test.js`. GitHub Actions runs the same suite on pushes and pull requests. Automated browser tests cover Chromium, Firefox and WebKit; see [Actions](../../actions) for current results. Independent security review is pending; see [SECURITY.md](SECURITY.md). Use synthetic data only. JSON import is in-memory; ZIP files, attachments, active-branch selection, approved fact retrieval, automatic deletion across backups and model adapters are not yet supported. The encrypted payload is limited to 20 MiB uncompressed; input files are capped at 30 MiB. Removing a message does not modify existing backups.
 
 ## Development blueprint
 
@@ -156,6 +156,6 @@ Test archived prompt injection, conflicting facts, Unicode, unsupported attachme
 
 ## Contributing and licensing
 
-Use invented fixtures only. Do not submit real conversation exports, private profiles, credentials or encryption keys. A software license will be selected before code release; public visibility alone does not grant an open-source license.
+Use invented fixtures only. Do not submit real conversation exports, private profiles, credentials or encryption keys. Licensed under the [MIT License](LICENSE).
 
 References: [Python sqlite3](https://docs.python.org/3/library/sqlite3.html), [gzip](https://docs.python.org/3/library/gzip.html), [SQLite FTS5](https://www.sqlite.org/fts5.html), [SQLCipher](https://www.zetetic.net/sqlcipher/).
