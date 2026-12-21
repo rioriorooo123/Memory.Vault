@@ -8,9 +8,10 @@ test('synthetic archive workflow',async({page})=>{
  await expect(page.locator('#count')).toHaveText('0 / 1');
  await page.getByRole('searchbox').fill('');
  await page.getByLabel('Backup passphrase').fill('synthetic passphrase');
- const download=page.waitForEvent('download');
- await page.getByRole('button',{name:'Encrypted backup'}).click();
- const file=await download;
+ const [file]=await Promise.all([
+  page.waitForEvent('download'),
+  page.getByRole('button',{name:'Encrypted backup',exact:true}).click()
+ ]);
  const path=await file.path();
  await page.reload();
  await expect(page.locator('#count')).toHaveText('0 / 0');
