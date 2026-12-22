@@ -1,0 +1,4 @@
+[{"uuid":"thread","name":"Lighting","chat_messages":[
+  {"uuid":"first","sender":"human","text":"Choose a color 🌱","created_at":"2025-01-01T00:00:00Z"},
+  {"uuid":"reply","sender":"assistant","content":[{"type":"text","text":"Blue"},{"type":"image"}]}
+]}]

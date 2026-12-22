@@ -16,3 +16,13 @@ The application is intended to run from a trusted local checkout on localhost. I
 - Independent review remains outstanding. Do not interpret passing unit tests or this developer review as a security certification.
 
 Before production use: independent cryptographic and browser review, aggregate memory limits, fuzzing, cross-browser testing, dependency and release integrity review, and explicit data-retention documentation.
+
+## Browser retention and recovery
+
+The default session is volatile. Saving locally writes one encrypted snapshot with an opaque revision to IndexedDB. Use a trusted, dedicated origin. Other scripts running on that origin could read the encrypted save or interfere with the app. Browser cleanup, private browsing and quota eviction can remove the only copy. Save a separate encrypted file and verify it reopens. Local saves use the passphrase entered for that save, including when replacing an existing snapshot.
+
+Version 1 backups hold the original JSON messages. Version 2 protects typed records and deleted IDs with a version-specific authenticated label. Decryption and bounded gzip expansion precede record validation. A stale tab cannot replace a newer revision through the UI. This does not protect against rollback of the entire browser store.
+
+File imports reset approvals. A session with deletion history rejects matching deleted IDs. A fresh session cannot know about later deletions. Open the latest local save before importing old files. Different IDs, labels and plaintext exports can bypass identity-based suppression. Deletion history can itself contain sensitive IDs. Removing local data cannot revoke independent copies or clear browser and OS remnants.
+
+Profiles, examples and imported text can contain malicious instructions. Treat even reviewed context as untrusted input at the model boundary. The app never executes it. Plaintext export buttons require confirmation. Keep all downloads outside the source tree. Ignore patterns are a convenience and cannot identify every private file.

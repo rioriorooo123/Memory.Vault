@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Memory.Vault v1, one JSONL line",
+  "oneOf": [
+    {"$ref":"#/$defs/manifest"},
+    {"$ref":"#/$defs/conversation"},
+    {"$ref":"#/$defs/message"},
+    {"$ref":"#/$defs/memory"},
+    {"$ref":"#/$defs/profile"}
+  ],
+  "$defs": {
+    "id":{"type":"string","minLength":1,"maxLength":2048,"pattern":"\\S"},
+    "link":{"anyOf":[{"type":"null"},{"$ref":"#/$defs/id"}]},
+    "strings":{"type":"array","items":{"type":"string"}},
+    "count":{"type":"integer","minimum":0,"maximum":10000},
+    "status":{"enum":["approved","pending"]},
+    "manifest":{
+      "type":"object","required":["type","schema_version","archive_id","counts"],
+      "properties":{
+        "type":{"const":"manifest"},"schema_version":{"const":1},"archive_id":{"$ref":"#/$defs/id"},
+        "counts":{"type":"object","required":["conversations","messages"],"properties":{
+          "conversations":{"$ref":"#/$defs/count"},"messages":{"$ref":"#/$defs/count"},
+          "memories":{"$ref":"#/$defs/count"},"profiles":{"$ref":"#/$defs/count"}
+        }}
+      }
+    },
+    "conversation":{
+      "type":"object","required":["type","id","provider","source_id","active_leaf"],
+      "properties":{
+        "type":{"const":"conversation"},"id":{"$ref":"#/$defs/id"},"title":{"type":"string"},
+        "provider":{"$ref":"#/$defs/id"},"source_id":{"$ref":"#/$defs/id"},"active_leaf":{"$ref":"#/$defs/link"}
+      }
+    },
+    "message":{
+      "type":"object","required":["type","id","conversation_id","source_id","parent_id","role","created_at","parts"],
+      "properties":{
+        "type":{"const":"message"},"id":{"$ref":"#/$defs/id"},"conversation_id":{"$ref":"#/$defs/id"},
+        "source_id":{"$ref":"#/$defs/id"},"parent_id":{"$ref":"#/$defs/link"},"role":{"$ref":"#/$defs/id"},
+        "created_at":{"type":["null","number"]},"legacy_title":{"type":"string"},
+        "parts":{"type":"array","items":{"type":"object","required":["kind","text"],"properties":{
+          "kind":{"const":"text"},"text":{"type":"string"}
+        }}}
+      }
+    },
+    "memory":{
+      "type":"object","required":["type","id","subject_key","scope","value","source_ids"],
+      "properties":{
+        "type":{"const":"memory"},"id":{"$ref":"#/$defs/id"},"subject_key":{"$ref":"#/$defs/id"},
+        "scope":{"$ref":"#/$defs/id"},"status":{"$ref":"#/$defs/status"},"value":{"type":"string","pattern":"\\S"},
+        "source_ids":{"type":"array","items":{"$ref":"#/$defs/id"}}
+      }
+    },
+    "profile":{
+      "type":"object","required":["type","id","version","tone","examples","boundaries"],
+      "properties":{
+        "type":{"const":"profile"},"id":{"$ref":"#/$defs/id"},"version":{"type":"integer","minimum":1,"maximum":9007199254740991},
+        "tone":{"$ref":"#/$defs/id"},"examples":{"$ref":"#/$defs/strings"},"boundaries":{"$ref":"#/$defs/strings"},
+        "scope":{"$ref":"#/$defs/id"},"status":{"$ref":"#/$defs/status"}
+      }
+    }
+  }
+}

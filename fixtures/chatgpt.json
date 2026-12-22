@@ -1,0 +1,6 @@
+[{"id":"thread","title":"Lighting","current_node":"green","mapping":{
+  "root":{"message":null},
+  "green":{"parent":"start","message":{"author":{"role":"assistant"},"content":{"parts":["Green"]}}},
+  "start":{"parent":"root","message":{"author":{"role":"user"},"create_time":100,"content":{"parts":["Choose a color 🌱",{}]}}},
+  "blue":{"parent":"start","message":{"author":{"role":"assistant"},"content":{"parts":["Blue"]}}}
+}}]

@@ -4,3 +4,16 @@ private/
 exports/
 .env
 node_modules/
+*.zip
+*.gz
+*.jsonl
+*.ndjson
+*.sqlite*
+*.db
+*.pem
+.env.*
+profile.json
+context.json
+MyActivity.json
+test-results/
+playwright-report/
