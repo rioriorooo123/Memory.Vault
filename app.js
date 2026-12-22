@@ -46,12 +46,21 @@ function local(action,box){
 function run(id,fn){
   $(id).onclick=async()=>{
     if(busy)return;
-    busy=true;document.querySelector("main").inert=true;
+    busy=true;
+    $("file").disabled=true;
+    $("status").setAttribute("aria-busy","true");
+    document.querySelector("main").inert=true;
     try{await fn();}
     catch{
       setStatus(["persist","erase"].includes(id)?"Save unchanged. Check passphrase length, available storage and unlock the latest save first.":
         "No changes made. Check the file, limits, local save and passphrase.");
-    }finally{busy=false;$("password").value="";document.querySelector("main").inert=false;}
+    }finally{
+      $("password").value="";
+      document.querySelector("main").inert=false;
+      $("file").disabled=false;
+      $("status").setAttribute("aria-busy","false");
+      busy=false;
+    }
   };
 }
 function showMessages(){
@@ -148,16 +157,34 @@ $("handoff").onclick=()=>plaintext("context.json",preview());
 $("plain").onclick=()=>plaintext("archive.jsonl",P.portable(state.records));
 $("clear").onclick=()=>{if(!busy&&(!dirty||confirm("Clear unsaved changes and lock this tab?")))reset();};
 
+function reviewImport(report){
+  const dialog=$("reviewImport");
+  $("report").textContent=report;
+  dialog.returnValue="";
+  return new Promise(resolve=>{
+    dialog.onclose=()=>resolve(dialog.returnValue==="accept");
+    $("acceptImport").onclick=()=>dialog.close("accept");
+    $("cancelImport").onclick=()=>dialog.close("cancel");
+    dialog.showModal();
+  });
+}
 run("import",async()=>{
-  const input=await Imports.load($("file").files[0],pass(),$("namespace").value.trim());
+  const selected=$("file").files[0];
+  if(!selected){setStatus("Choose a file first.");return;}
+  setStatus("Reading and validating file…");
+  const input=await Imports.load(selected,pass(),$("namespace").value.trim());
   // An external file may supply historical deletions for an empty workspace only.
   const base=!revision&&!state.records.length&&!state.deleted.length&&input.deleted?{...state,deleted:input.deleted}:state;
   const m=P.merge(base,input.records);
   const report=input.format+" · "+m.added+" new records, "+m.duplicates+" repeats, "+m.conflicts+
     " conflicts (existing kept), "+m.blocked+" blocked by deletions, "+input.skipped+" skipped parts.";
   if((m.conflicts||input.skipped||input.deleted?.length||input.records.some(P.review))&&
-    !confirm(report+"\nEarlier files can include forgotten data. Imported memories and profiles need review. Continue?"))return;
-  change(m.next,report);$("file").value="";
+    !await reviewImport(report)){
+    setStatus("Import cancelled. Session unchanged.");
+    return;
+  }
+  if($("file").files[0]===selected)$("file").value="";
+  change(m.next,report);
 });
 run("demo",async()=>{
   const f=Imports.provider([{role:"user",content:"My workspace theme is dark.",title:"Example conversation",id:"sample"}],"sample");

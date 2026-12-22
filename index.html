@@ -90,4 +90,14 @@
     <button class="quiet" id="handoff">Download context JSON</button>
   </section>
   <footer>Everything stays in this tab until you save or download. Erasing a local save leaves downloaded copies unchanged.</footer>
-</main></body></html>
+</main>
+<dialog id="reviewImport" aria-labelledby="reviewTitle">
+  <h2 id="reviewTitle">Review import</h2>
+  <p id="report"></p>
+  <p>Earlier files can include forgotten data. Imported memories and profiles need review. Conflicting records will keep their existing values.</p>
+  <div class="actions">
+    <button id="acceptImport">Confirm import</button>
+    <button class="quiet" id="cancelImport">Cancel</button>
+  </div>
+</dialog>
+</body></html>

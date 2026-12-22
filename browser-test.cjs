@@ -34,9 +34,15 @@ test('imported markup is inert',async({page})=>{
 const url='http://127.0.0.1:8000/';
 const pass='synthetic passphrase';
 const file=data=>({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
-async function importData(page,data){
+async function importData(page,data,review){
+  await expect(page.locator('#file')).toBeEnabled();
   await page.locator('#file').setInputFiles(file(data));
   await page.locator('#import').click();
+  if(review){
+    await expect(page.locator('#report')).toContainText(review);
+    await page.locator('#acceptImport').click();
+  }
+  await expect(page.locator('#status')).toHaveAttribute('aria-busy','false');
 }
 async function unlock(page,password=pass){
   await page.locator('#password').fill(password);
@@ -48,14 +54,15 @@ test('offline provider imports, repeats, scoped review and inert profile',async(
   page.on('dialog',d=>d.accept());
   await page.goto(url);
   await page.context().setOffline(true);
-  await importData(page,require('./fixtures/chatgpt.json'));
+  await importData(page,require('./fixtures/chatgpt.json'),'ChatGPT');
   await expect(page.locator('#count')).toHaveText('3 / 3');
-  await importData(page,require('./fixtures/claude.json'));
-  await importData(page,require('./fixtures/claude.json'));
+  await importData(page,require('./fixtures/claude.json'),'Claude');
+  await expect(page.locator('#count')).toHaveText('5 / 5');
+  await importData(page,require('./fixtures/claude.json'),'3 repeats');
   await expect(page.locator('#status')).toContainText('3 repeats');
   await importData(page,require('./fixtures/gemini.json'));
   await expect(page.locator('#count')).toHaveText('6 / 6');
-  await importData(page,{type:'profile',version:1,id:'sample',tone:'short',examples:['<b>inert</b>'],boundaries:[]});
+  await importData(page,{type:'profile',version:1,id:'sample',tone:'short',examples:['<b>inert</b>'],boundaries:[]},'Profile');
   await expect(page.locator('#preview')).not.toContainText('short');
   await page.getByRole('button',{name:'Review',exact:true}).click();
   await page.locator('#approve').click();
@@ -146,4 +153,16 @@ test('a stale tab cannot overwrite a newer local snapshot',async({page,context})
   await expect(tab.locator('#status')).toContainText('unchanged');
   await unlock(tab);
   await expect(tab.locator('#count')).toHaveText('0 / 0');
+});
+test('cancelled stage preserves the original session and permits retry',async({page})=>{
+  await page.goto(url);
+  await page.locator('#demo').click();
+  await page.locator('#file').setInputFiles(file(require('./fixtures/chatgpt.json')));
+  await page.locator('#import').click();
+  await page.locator('#cancelImport').click();
+  await expect(page.locator('#status')).toContainText('cancelled');
+  await expect(page.locator('#count')).toHaveText('1 / 1');
+  await page.locator('#import').click();
+  await page.locator('#acceptImport').click();
+  await expect(page.locator('#count')).toHaveText('4 / 4');
 });
