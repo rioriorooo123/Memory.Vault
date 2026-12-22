@@ -172,7 +172,15 @@ async function unzip(a){
 }
 async function load(file,pass,namespace){
   if(!file||file.size>30*MiB)throw Error("Choose a file up to 30 MiB");
-  let a=new Uint8Array(await file.arrayBuffer());
+  // Use the browser file API directly, including when networking is disabled.
+  const buffer=typeof FileReader==="undefined"?await file.arrayBuffer():await new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(reader.error);
+    reader.onabort=()=>reject(Error("Read cancelled"));
+    reader.readAsArrayBuffer(file);
+  });
+  let a=new Uint8Array(buffer);
   if(a[0]===80&&a[1]===75)a=await unzip(a);
   else if(a[0]===31&&a[1]===139)a=await V.transform(a,false);
   return read(utf8(a),pass,namespace);

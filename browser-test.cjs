@@ -36,7 +36,11 @@ const pass='synthetic passphrase';
 const file=data=>({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
 async function importData(page,data,review){
   await expect(page.locator('#file')).toBeEnabled();
-  await page.locator('#file').setInputFiles(file(data));
+  // Exercise real file-picker paths offline, without in-memory payload injection.
+  const input=page.locator('#file');
+  const source=typeof data==='string'?require.resolve('./fixtures/'+data+'.json'):file(data);
+  await input.setInputFiles(source);
+  await expect.poll(()=>input.evaluate(e=>e.files[0]?.size??0)).toBeGreaterThan(0);
   await page.locator('#import').click();
   if(review){
     await expect(page.locator('#report')).toContainText(review);
@@ -54,15 +58,16 @@ test('offline provider imports, repeats, scoped review and inert profile',async(
   page.on('dialog',d=>d.accept());
   await page.goto(url);
   await page.context().setOffline(true);
-  await importData(page,require('./fixtures/chatgpt.json'),'ChatGPT');
+  await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+  await importData(page,'chatgpt','ChatGPT');
   await expect(page.locator('#count')).toHaveText('3 / 3');
-  await importData(page,require('./fixtures/claude.json'),'Claude');
+  await importData(page,'claude','Claude');
   await expect(page.locator('#count')).toHaveText('5 / 5');
-  await importData(page,require('./fixtures/claude.json'),'3 repeats');
+  await importData(page,'claude','3 repeats');
   await expect(page.locator('#status')).toContainText('3 repeats');
-  await importData(page,require('./fixtures/gemini.json'));
+  await importData(page,'gemini');
   await expect(page.locator('#count')).toHaveText('6 / 6');
-  await importData(page,{type:'profile',version:1,id:'sample',tone:'short',examples:['<b>inert</b>'],boundaries:[]},'Profile');
+  await importData(page,'voice','Profile');
   await expect(page.locator('#preview')).not.toContainText('short');
   await page.getByRole('button',{name:'Review',exact:true}).click();
   await page.locator('#approve').click();
