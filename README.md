@@ -20,6 +20,8 @@ With Node.js 22+, run `node --test test.js`. GitHub Actions runs the same suite 
 
 ## Development blueprint
 
+See the [multi-platform implementation roadmap](ROADMAP.md) for the latest proposed import adapters, portable format, restore safeguards, compatibility tests and development milestones.
+
 The following design describes future capabilities, not implemented functionality.
 
 ## Goals
