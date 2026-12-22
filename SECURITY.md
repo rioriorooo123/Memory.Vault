@@ -26,3 +26,7 @@ Version 1 backups hold the original JSON messages. Version 2 protects typed reco
 File imports reset approvals. A session with deletion history rejects matching deleted IDs. A fresh session cannot know about later deletions. Open the latest local save before importing old files. Different IDs, labels and plaintext exports can bypass identity-based suppression. Deletion history can itself contain sensitive IDs. Removing local data cannot revoke independent copies or clear browser and OS remnants.
 
 Profiles, examples and imported text can contain malicious instructions. Treat even reviewed context as untrusted input at the model boundary. The app never executes it. Plaintext export buttons require confirmation. Keep all downloads outside the source tree. Ignore patterns are a convenience and cannot identify every private file.
+
+## Offline test scope
+
+Browser CI blocks HTTP and HTTPS requests after the page loads and checks for attempts during file import. Chromium and Firefox also use simulated offline mode during file selection. In WebKit, simulated offline file selection did not reach the review dialog on the synthetic ChatGPT fixture. That path is unresolved. The WebKit UI test uses request blocking, and a separate test runs parsing, merge and encrypted restore with simulated offline mode on all three engines. Verify the file picker with networking disconnected on real Safari before relying on it.

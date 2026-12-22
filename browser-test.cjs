@@ -52,13 +52,22 @@ async function unlock(page,password=pass){
   await page.locator('#password').fill(password);
   await page.locator('#unlock').click();
 }
-test('offline provider imports, repeats, scoped review and inert profile',async({page})=>{
+test('network-blocked provider imports, repeats, scoped review and inert profile',async({page,browserName})=>{
   const external=[];
   page.on('request',r=>{if(!r.url().startsWith(url))external.push(r.url())});
   page.on('dialog',d=>d.accept());
   await page.goto(url);
-  await page.context().setOffline(true);
-  await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+  // Block every HTTP(S) request including localhost and fail on attempts.
+  // WebKit's simulated offline mode also interferes with local file selection.
+  const requests=[];
+  await page.context().route(/^https?:/,route=>{
+    requests.push(route.request().resourceType());
+    return route.abort('internetdisconnected');
+  });
+  if(browserName!=='webkit'){
+    await page.context().setOffline(true);
+    await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+  }
   await importData(page,'chatgpt','ChatGPT');
   await expect(page.locator('#count')).toHaveText('3 / 3');
   await importData(page,'claude','Claude');
@@ -76,6 +85,7 @@ test('offline provider imports, repeats, scoped review and inert profile',async(
   await page.locator('#scope').fill('different');
   await expect(page.locator('#preview')).not.toContainText('short');
   expect(external).toEqual([]);
+  expect(requests).toEqual([]);
 });
 test('local encryption, restart, correction, lock and erase',async({page})=>{
   page.on('dialog',d=>d.accept());
@@ -170,4 +180,34 @@ test('cancelled stage preserves the original session and permits retry',async({p
   await page.locator('#import').click();
   await page.locator('#acceptImport').click();
   await expect(page.locator('#count')).toHaveText('4 / 4');
+});
+test('offline parsing, merge, encryption and restore from selected bytes',async({page})=>{
+  await page.goto(url);
+  const data=['chatgpt','claude','gemini'].map(name=>JSON.stringify(require('./fixtures/'+name+'.json')));
+  await page.context().setOffline(true);
+  await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+  const result=await page.evaluate(async files=>{
+    let s=Portable.empty();
+    for(const raw of files){
+      const parsed=await Imports.read(raw);
+      s=Portable.merge(s,parsed.records).next;
+    }
+    const box=await Vault.encrypt(Portable.snapshot(s),'synthetic passphrase');
+    const restored=Portable.restore(await Vault.decrypt(box,'synthetic passphrase'));
+    return {messages:Portable.rows(restored.records).length,match:JSON.stringify(s)===JSON.stringify(restored)};
+  },data);
+  expect(result).toEqual({messages:6,match:true});
+});
+test('paste UI imports and deduplicates synthetic text with simulated offline mode',async({page})=>{
+  await page.goto(url);
+  await page.context().setOffline(true);
+  await expect.poll(()=>page.evaluate(()=>navigator.onLine)).toBe(false);
+  await page.getByText('Import text without a file picker').click();
+  for(const name of ['chatgpt','claude','claude','gemini']){
+    await page.locator('#pasted').fill(JSON.stringify(require('./fixtures/'+name+'.json')));
+    await page.locator('#pasteImport').click();
+    if(name!=='gemini')await page.locator('#acceptImport').click();
+    await expect(page.locator('#pasted')).toHaveValue('');
+  }
+  await expect(page.locator('#count')).toHaveText('6 / 6');
 });

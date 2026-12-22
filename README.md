@@ -14,7 +14,7 @@ Keep a searchable text archive and decide which memories and communication prefe
 
 ## Import compatibility
 
-The reader detects supported structures by content. The [fixtures](fixtures) are synthetic examples of accepted shapes. Provider exports may change. No sign-in, scraping or cloud requests are involved.
+The reader detects supported structures by content. If the file picker stalls offline, open **Import text without a file picker** and paste synthetic JSON or JSONL. Clipboard history may keep copies. See the [WebKit test limitation](SECURITY.md#offline-test-scope). The [fixtures](fixtures) are synthetic examples of accepted shapes. Provider exports may change. No sign-in, scraping or cloud requests are involved.
 
 | Source | Accepted input | What survives |
 |---|---|---|
