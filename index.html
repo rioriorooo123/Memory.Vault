@@ -31,6 +31,12 @@
       <input id="namespace" value="default" maxlength="64" autocomplete="off">
       <small>Reuse for repeat imports. Change for another account or a separate chat without IDs.</small>
       <div class="actions"><button id="import">Import / unlock</button><button class="quiet" id="demo">Load sample</button></div>
+      <details><summary>Import text without a file picker</summary>
+        <label for="pasted">Paste JSON or JSONL</label>
+        <textarea id="pasted" rows="4" autocomplete="off" spellcheck="false"></textarea>
+        <small>Use synthetic text. Clipboard history may retain a copy.</small>
+        <div class="actions"><button class="quiet" id="pasteImport">Import pasted text</button></div>
+      </details>
       <details><summary>Supported exports</summary>
         <p>ChatGPT mapping, Claude chat messages, Gemini contents or activity titles, role-labelled chat and Memory.Vault. Text only. ZIP needs one conversations.json or MyActivity.json.</p>
         <p>Up to 30 MiB input, 20 MiB decoded and 10,000 total records. File imports require fresh approval of facts and profiles.</p>

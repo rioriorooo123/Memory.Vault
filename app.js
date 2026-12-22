@@ -173,6 +173,15 @@ run("import",async()=>{
   if(!selected){setStatus("Choose a file first.");return;}
   setStatus("Reading and validating file…");
   const input=await Imports.load(selected,pass(),$("namespace").value.trim());
+  if(await stage(input)&&$("file").files[0]===selected)$("file").value="";
+});
+run("pasteImport",async()=>{
+  const raw=$("pasted").value;
+  if(!raw.trim()){setStatus("Paste JSON or JSONL first.");return;}
+  const input=await Imports.read(raw,pass(),$("namespace").value.trim());
+  if(await stage(input))$("pasted").value="";
+});
+async function stage(input){
   // An external file may supply historical deletions for an empty workspace only.
   const base=!revision&&!state.records.length&&!state.deleted.length&&input.deleted?{...state,deleted:input.deleted}:state;
   const m=P.merge(base,input.records);
@@ -183,9 +192,9 @@ run("import",async()=>{
     setStatus("Import cancelled. Session unchanged.");
     return;
   }
-  if($("file").files[0]===selected)$("file").value="";
   change(m.next,report);
-});
+  return true;
+}
 run("demo",async()=>{
   const f=Imports.provider([{role:"user",content:"My workspace theme is dark.",title:"Example conversation",id:"sample"}],"sample");
   const m=P.merge(state,f.records);
