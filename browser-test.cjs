@@ -30,3 +30,120 @@ test('imported markup is inert',async({page})=>{
  await expect(page.getByText('<img src=x onerror=alert(1)>',{exact:true})).toBeVisible();
  await expect(page.locator('#results img')).toHaveCount(0);
 });
+
+const url='http://127.0.0.1:8000/';
+const pass='synthetic passphrase';
+const file=data=>({name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
+async function importData(page,data){
+  await page.locator('#file').setInputFiles(file(data));
+  await page.locator('#import').click();
+}
+async function unlock(page,password=pass){
+  await page.locator('#password').fill(password);
+  await page.locator('#unlock').click();
+}
+test('offline provider imports, repeats, scoped review and inert profile',async({page})=>{
+  const external=[];
+  page.on('request',r=>{if(!r.url().startsWith(url))external.push(r.url())});
+  page.on('dialog',d=>d.accept());
+  await page.goto(url);
+  await page.context().setOffline(true);
+  await importData(page,require('./fixtures/chatgpt.json'));
+  await expect(page.locator('#count')).toHaveText('3 / 3');
+  await importData(page,require('./fixtures/claude.json'));
+  await importData(page,require('./fixtures/claude.json'));
+  await expect(page.locator('#status')).toContainText('3 repeats');
+  await importData(page,require('./fixtures/gemini.json'));
+  await expect(page.locator('#count')).toHaveText('6 / 6');
+  await importData(page,{type:'profile',version:1,id:'sample',tone:'short',examples:['<b>inert</b>'],boundaries:[]});
+  await expect(page.locator('#preview')).not.toContainText('short');
+  await page.getByRole('button',{name:'Review',exact:true}).click();
+  await page.locator('#approve').click();
+  await expect(page.locator('#preview')).toContainText('short');
+  await expect(page.locator('#preview b')).toHaveCount(0);
+  await page.locator('#scope').fill('different');
+  await expect(page.locator('#preview')).not.toContainText('short');
+  expect(external).toEqual([]);
+});
+test('local encryption, restart, correction, lock and erase',async({page})=>{
+  page.on('dialog',d=>d.accept());
+  await page.goto(url);
+  await page.locator('#demo').click();
+  await page.getByText('Use as memory').click();
+  await page.locator('#subject').fill('theme');
+  await page.locator('#value').fill('dark');
+  await page.locator('#approve').click();
+  await page.getByRole('button',{name:'Edit',exact:true}).click();
+  await page.locator('#value').fill('light');
+  await page.locator('#approve').click();
+  await page.locator('#password').fill(pass);
+  await page.locator('#persist').click();
+  await expect(page.locator('#status')).toContainText('save complete');
+  const stored=await page.evaluate(()=>new Promise(resolve=>{
+    const request=indexedDB.open('memory-vault');
+    request.onsuccess=()=>{
+      const get=request.result.transaction('snapshots').objectStore('snapshots').get('current');
+      get.onsuccess=()=>{resolve(JSON.stringify(get.result));request.result.close();};
+    };
+  }));
+  expect(stored).not.toContain('theme');
+  expect(stored).not.toContain(pass);
+  await page.reload();
+  await expect(page.locator('#count')).toHaveText('0 / 0');
+  await unlock(page,'incorrect passphrase');
+  await expect(page.locator('#status')).toContainText('No changes');
+  await unlock(page);
+  await expect(page.locator('#preview')).toContainText('light');
+  await expect(page.locator('#preview')).not.toContainText('dark');
+  await page.getByText('Forget',{exact:true}).click();
+  await expect(page.locator('#preview')).not.toContainText('light');
+  await page.locator('#password').fill(pass);
+  await page.locator('#persist').click();
+  await expect(page.locator('#storage')).not.toContainText('Unsaved');
+  await page.locator('#clear').click();
+  await expect(page.locator('#results')).toBeEmpty();
+  await unlock(page);
+  await expect(page.locator('#count')).toHaveText('1 / 1');
+  await expect(page.locator('#preview')).not.toContainText('light');
+  await page.getByText('Export or erase').click();
+  await page.locator('#erase').click();
+  await expect(page.locator('#status')).toContainText('erased');
+  await unlock(page);
+  await expect(page.locator('#status')).toContainText('No local save');
+});
+test('reject tampering without losing the open session',async({page})=>{
+  await page.goto(url);
+  await page.locator('#demo').click();
+  const box=await page.evaluate(async()=>{
+    const box=await Vault.encrypt(Portable.snapshot(Portable.empty()),'synthetic passphrase');
+    box.data=(box.data[0]==='A'?'B':'A')+box.data.slice(1);
+    return box;
+  });
+  await page.locator('#password').fill(pass);
+  await importData(page,box);
+  await expect(page.locator('#status')).toContainText('No changes');
+  await expect(page.locator('#count')).toHaveText('1 / 1');
+});
+test('a stale tab cannot overwrite a newer local snapshot',async({page,context})=>{
+  page.on('dialog',d=>d.accept());
+  await page.goto(url);
+  await page.locator('#demo').click();
+  async function save(tab){
+    await tab.locator('#password').fill(pass);
+    await tab.locator('#persist').click();
+  }
+  await save(page);
+  await expect(page.locator('#status')).toContainText('complete');
+  const tab=await context.newPage();
+  tab.on('dialog',d=>d.accept());
+  await tab.goto(url);
+  await unlock(tab);
+  await expect(tab.locator('#count')).toHaveText('1 / 1');
+  await page.getByText('Remove from session').click();
+  await save(page);
+  await expect(page.locator('#status')).toContainText('complete');
+  await save(tab);
+  await expect(tab.locator('#status')).toContainText('unchanged');
+  await unlock(tab);
+  await expect(tab.locator('#count')).toHaveText('0 / 0');
+});

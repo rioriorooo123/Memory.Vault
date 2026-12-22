@@ -1,1 +1,24 @@
 *{box-sizing:border-box}body{margin:0;background:#10151d;color:#e5eaf2;font:16px/1.6 system-ui,sans-serif}main{max-width:900px;margin:auto;padding:36px 20px}header{padding:20px 0 30px}h1{font-size:clamp(36px,8vw,64px);letter-spacing:-.06em;margin:0}h1 span,.eyebrow{color:#8edbc5}.eyebrow{font-size:12px;letter-spacing:.18em}section{border:1px solid #354354;background:#19222e;border-radius:16px;padding:24px;margin-bottom:20px}h2{margin-top:0;font-size:20px}label{display:block;margin:12px 0 5px}input{width:100%;padding:12px;background:#10151d;color:inherit;border:1px solid #607083;border-radius:8px;font:inherit}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}button{background:#a2e3d1;color:#10271f;border:0;border-radius:8px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer}button:disabled{opacity:.5}button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:3px}article{border-top:1px solid #354354;padding:16px 0}article p{white-space:pre-wrap;overflow-wrap:anywhere}article button{background:#354354;color:#fff}small,footer,#status{color:#b5c5d6}#count{font-size:14px;color:#8edbc5}
+
+main{max-width:1080px}
+header p{margin:0 0 .35rem}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.grid section{min-width:0}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:12px 0;position:sticky;top:0;background:#10151df7;z-index:1}
+.bar button{flex-shrink:0}
+button:hover{filter:brightness(1.12)}
+.quiet{background:#324457;color:#edf7ff}
+.danger{background:#552e37;color:#ffe1db}
+input::file-selector-button{background:#354354;color:white;padding:6px;border:0;border-radius:4px}
+summary{cursor:pointer;color:#a2e3d1;margin-top:16px}
+textarea,dialog,pre{font:inherit;color:inherit;background:#10151d;border:1px solid #607083;border-radius:8px;padding:12px}
+textarea{width:100%;resize:vertical}
+dialog{width:min(92%,520px);padding:24px;color:#e5eaf2}
+dialog::backdrop{background:#060b13bc}
+pre{font:14px/1.6 monospace;white-space:pre-wrap}
+#results,#items{margin:16px 0;max-height:480px;overflow:auto}
+article,pre,#origin,#status{overflow-wrap:anywhere}
+#origin{max-height:150px;overflow:auto;white-space:pre-wrap}
+#error{color:#ffb8b0}
+#storage,small{font-size:14px;color:#bbcad9}
+@media(max-width:760px){.grid{display:block}main{padding:16px 12px}section{padding:16px}.bar{font-size:14px}button{font-size:14px}}

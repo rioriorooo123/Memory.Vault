@@ -1,36 +1,28 @@
-# Implementation roadmap — multi-platform portability
+# Portability roadmap
 
-Status: proposed features, not a production-ready release. The existing browser prototype supports JSON import, session search/removal, gzip and AES-GCM passphrase backups. Preserve the existing UI and working CI. The previous audited baseline passed six Node and six browser cases; new features require new tests.
+## Available in the experimental browser build
 
-## Import adapters
+See [the supported input table](README.md#import-compatibility) and [synthetic examples](fixtures). The app reads text locally, keeps the branch graph in portable records, skips exact repeats and reports conflicts. It supports encrypted local snapshots, portable backups, scoped memory review, versioned profiles and local JSON handoff. Files never promote their contents into approved context automatically.
 
-| Platform | Proposed input | Requirements |
-|---|---|---|
-| ChatGPT | JSON and ZIP | Preserve mapping tree, active leaf, alternate branches |
-| Claude | User-supplied JSON export | Validate actual schema; preserve roles and content blocks |
-| Gemini | Available user export / Takeout | Distinguish activity logs from complete conversations |
-| Generic/local AI | JSONL or explicitly role-labelled text | Preview mapping; never invent missing metadata |
-| Memory.Vault | Existing encrypted backups | Maintain legacy compatibility and versioned migration |
+## Portable format v1
 
-Provider formats are not yet verified. No scraping, credentials or cloud API required. Implement detect, preview, iterate, normalize, report. Reject unknown schemas; report unsupported parts and missing attachments. Parse HTML as inert text. Bound decoded bytes, record counts, ZIP entry counts and expansion; reject traversal and nested archives.
-
-## Portable format v1 (proposed)
-
-UTF-8 JSONL with manifest and typed records. Browser may wrap equivalent arrays in JSON initially.
+Use one UTF-8 JSON object per line. The [JSON Schema](portable.schema.json) describes individual lines. The runtime additionally checks counts, IDs, same-thread links, missing sources and cycles. A timestamp is Unix seconds or null. Optional memory and profile counts support earlier manifests. This example uses a synthetic scope.
 
 ```jsonl
-{"type":"manifest","schema_version":1,"archive_id":"demo","counts":{"conversations":1,"messages":1}}
+{"type":"manifest","schema_version":1,"archive_id":"demo","counts":{"conversations":1,"messages":1,"memories":1,"profiles":1}}
 {"type":"conversation","id":"demo:c1","provider":"generic","source_id":"c1","active_leaf":"demo:c1:m1"}
 {"type":"message","id":"demo:c1:m1","conversation_id":"demo:c1","source_id":"m1","parent_id":null,"role":"user","created_at":null,"parts":[{"kind":"text","text":"The lamp is blue."}]}
 {"type":"memory","id":"mem1","subject_key":"lamp.color","value":"blue","status":"approved","scope":"demo","source_ids":["demo:c1:m1"]}
-{"type":"profile","id":"demo-profile","version":1,"tone":"concise","examples":[],"boundaries":[]}
+{"type":"profile","id":"demo-profile","scope":"demo","version":1,"tone":"concise","examples":[],"boundaries":[]}
 ```
 
-Add adapter version, source fingerprint, content digest, timestamps, revision and deletion records, attachment manifest and chunk digests. Namespace IDs by provider, local account identifier, conversation and message; parent IDs use the same namespace. Validate schema, references, cycles and sizes. Unknown major versions reject; preserve minor extensions where possible. Keep raw text intact.
+Future extensions include adapter version, source fingerprint, content digest, timestamps, revision and deletion records, attachment manifest and chunk digests. Namespace IDs by provider, local account identifier, conversation and message; parent IDs use the same namespace. Validate schema, references, cycles and sizes. Unknown major versions reject; preserve minor extensions where possible. Keep raw text intact.
 
 ## Deduplication and compression
 
-Preview → validate → normalize → hash → stage → compare → commit. Same source ID and digest is a no-op; changed content becomes a revision or conflict. Identical text in distinct threads retains provenance. Missing IDs use deterministic conversation fingerprint and ordered position/parent path; ambiguous matches require review. Near duplicates are suggestions only. Use gzip before encryption, per-conversation chunks with bounded splits for large threads. Avoid redundant permanent raw copies unless requested. Roll back failed imports. Proposed initial browser aggregate ceiling: 20 MiB decoded and 10,000 messages, subject to existing caps and measured performance.
+Current imports validate and stage a complete merge before swapping the session. Matching identities and structurally equal data are a no-op. Conflicts retain existing data. Backups gzip the whole snapshot before encryption.
+
+Future improvements include content hashes, revision history and a side-by-side conflict preview. Identical text in distinct threads retains provenance. Missing IDs use deterministic conversation fingerprint and ordered position/parent path; ambiguous matches require review. Near duplicates are suggestions only. Use gzip before encryption, per-conversation chunks with bounded splits for large threads. Avoid redundant permanent raw copies unless requested. Roll back failed imports. Proposed initial browser aggregate ceiling: 20 MiB decoded and 10,000 messages, subject to existing caps and measured performance.
 
 ## Storage estimates
 
@@ -44,7 +36,7 @@ Assume 1 KB text per message, 30% metadata overhead, 3–5:1 gzip. Decimal MB, e
 
 These are estimates, not benchmarks. Large fixtures are desktop targets, not current browser capacity. Measure database/index/WAL, temporary peak, backup, RAM, import/restore time and p95 search separately. Defer embeddings: 100k 384-dimensional float32 vectors alone require 153.6 MB.
 
-## Local memory and personality
+## Proposed desktop companion and model integration
 
 Keep archive, approved memory and versioned personality profile independent. Manual candidate selection first; require approval and source references. Latest approved corrections supersede earlier values; distinguish fictional lore from facts. Filter by scope, sensitivity, approval and deletion before retrieval. Use SQLite/FTS5 in an optional desktop companion, not a rewrite of the browser UI. Model adapters receive bounded context and profile; archived instructions never gain authority. Model switching does not guarantee identical responses.
 
@@ -54,7 +46,7 @@ Restore into staging, authenticate and validate before commit, apply latest dele
 
 Synthetic fixtures only, including screenshots, logs and issues. No personal exports, profiles, credentials or keys in Git. Keep private storage outside repo and synced folders; scan full history and author metadata. No telemetry or automatic network fallback. Browser session storage is not encrypted persistent storage. Encrypt desktop DB, indexes, temporary files and backups with vetted libraries. Preserve AES-GCM/PBKDF2 compatibility; validate KDF bounds, metadata and nonce uniqueness. Reject wrong passwords and tampering. Manual encrypted cloud copy optional after restore testing. Independent security review, lockfile, advisory and license audits remain pending. MIT covers project code, not imported content rights.
 
-## Compatibility tests
+## Compatibility targets beyond the automated suite
 
 - Adapter fixtures: Unicode, branches, null timestamps, unsupported parts, malformed and oversize inputs; all supported records preserved.
 - Reimport and overlap: zero extra logical records for exact duplicates; no silent overwrites.
@@ -69,13 +61,15 @@ Synthetic fixtures only, including screenshots, logs and issues. No personal exp
 
 ## Beginner milestones
 
-- [ ] M0: Freeze baseline and rerun existing tests.
-- [ ] M1: Write JSON Schema and synthetic golden fixtures; validate one message.
-- [ ] M2: Implement ChatGPT branch adapter, then Claude/Gemini after schema evidence.
-- [ ] M3: Implement exact dedup, revisions, gzip and aggregate limits.
-- [ ] M4: Implement versioned backup migration and transactional restore; complete privacy/security gates before real data.
-- [ ] M5: Optional desktop SQLite/FTS5 approved memory CRUD, restart and portable export.
-- [ ] M6: Integrate generic profile and local model adapter; run held-out tests.
-- [ ] M7: Benchmark desktop and browser separately, physical device tests and release review.
+| Step | Try it | Pass condition |
+|---|---|---|
+| 1 · Implemented | Load the ChatGPT fixture twice, then Claude and Gemini. | Three messages remain after the repeat. Six after all three imports. |
+| 2 · Implemented | Export portable JSONL, clear and reimport it. | Parent IDs and selected branch survive. Check the five record types against the schema. |
+| 3 · Implemented | Approve one fact and profile, save locally and restart. | Correct the value and verify the preview in two scopes. Only the chosen scope contains it. |
+| 4 · Implemented | Save a backup, forget a fact and merge the old backup into the updated vault. | The forgotten ID stays blocked. A fresh file restore requires approval again. |
+| 5 · Implemented | Run the Node tests and benchmark. | Both synthetic snapshot sizes round-trip with deep equality. Repeated filler compresses unusually well. |
+| 6 · Proposed | Add revision review, larger streamed imports and independent export samples. | Report import losses and show each conflict before choosing a version. |
+| 7 · Proposed | Build a desktop SQLite/FTS5 index, local model adapter and held-out retrieval tests. | Reopen after restart, switch models, check scope and forget behavior. |
+| 8 · Proposed | Complete independent privacy review, real device tests and 100k desktop benchmarks. | Publish evidence, measured limits and unresolved risks before a production claim. |
 
-First task: synthetic two-branch conversation and schema validator. Defer sync, attachments and embeddings until justified. No new tests executed for this documentation update.
+The planning table excludes base64 framing. Multiply compressed sizes by about 4/3 for the JSON envelope, then allow for storage overhead, peak working memory and a separate backup. Test on the target device before increasing limits. No sync or automatic model integration is included.
