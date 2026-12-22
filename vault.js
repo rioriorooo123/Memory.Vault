@@ -20,7 +20,38 @@ function search(rows,q){
   });
 }
 const b64=a=>{let s="";for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192));return btoa(s)},un=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
-async function transform(a,zip,codec="gzip"){const reader=new Blob([a]).stream().pipeThrough(zip?new CompressionStream("gzip"):new DecompressionStream(codec)).getReader();let chunks=[],size=0;try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>LIMIT)throw Error("Archive exceeds 20 MiB");chunks.push(value)}return new Uint8Array(await new Blob(chunks).arrayBuffer())}finally{await reader.cancel()}}
+// Feed typed arrays straight to the codec. WebKit can route Blob reads through
+// its networking process, even for bytes already held in memory.
+async function transform(a,zip,codec="gzip"){
+  let offset=0;
+  const input=new ReadableStream({
+    pull(controller){
+      if(offset>=a.byteLength){controller.close();return;}
+      const end=Math.min(a.byteLength,offset+65536);
+      controller.enqueue(a.subarray(offset,end));
+      offset=end;
+    }
+  });
+  const stream=zip?new CompressionStream("gzip"):new DecompressionStream(codec);
+  const reader=input.pipeThrough(stream).getReader();
+  const chunks=[];
+  let size=0;
+  try{
+    while(true){
+      const {done,value}=await reader.read();
+      if(done)break;
+      size+=value.byteLength;
+      if(size>LIMIT)throw Error("Archive exceeds 20 MiB");
+      chunks.push(value);
+    }
+    const bytes=new Uint8Array(size);
+    let index=0;
+    for(const chunk of chunks){bytes.set(chunk,index);index+=chunk.byteLength;}
+    return bytes;
+  }finally{
+    await reader.cancel();
+  }
+}
 async function key(p,s){if(typeof p!=="string"||p.length<12)throw Error("Use at least 12 characters");const k=await cryptoApi.subtle.importKey("raw",enc.encode(p),"PBKDF2",false,["deriveKey"]);return cryptoApi.subtle.deriveKey({name:"PBKDF2",salt:s,iterations:600000,hash:"SHA-256"},k,{name:"AES-GCM",length:256},false,["encrypt","decrypt"])}
 async function encrypt(text,p,version=2) {
   const raw=enc.encode(text);

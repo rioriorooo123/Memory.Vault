@@ -130,3 +130,12 @@ test("optional counts in earlier manifests, standalone profile and portable roun
   assert.deepEqual(P.parsePortable(P.portable(bundle)).records,bundle);
   assert.throws(()=>P.parsePortable(P.portable(bundle).replace('"profiles":1','"profiles":0')));
 });
+test("offline gzip works on multiple chunks without Blob I/O",async()=>{
+  const data=new Uint8Array(150000).map((_,i)=>i%251);
+  const before=globalThis.Blob;
+  try{
+    globalThis.Blob=class {constructor(){throw Error("Blob unavailable");}};
+    const packed=await v.transform(data,true);
+    assert.deepEqual(await v.transform(packed,false),data);
+  }finally{globalThis.Blob=before;}
+});
