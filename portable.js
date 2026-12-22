@@ -36,4 +36,31 @@ function parsePortable(input){
   }
   return {manifest,records};
 }
-module.exports={parsePortable};
+
+function toRows(input){
+ const {records}=parsePortable(input);
+ const titles=new Map(records.filter(r=>r.type==="conversation").map(r=>[r.id,r.title||r.source_id]));
+ return records.filter(r=>r.type==="message").map(r=>({id:r.id,title:titles.get(r.conversation_id),role:r.role,text:r.parts.map(p=>p.text).join("\n"),parent:r.parent_id,time:r.created_at??0}));
+}
+function importClaude(data,namespace){
+ if(!Array.isArray(data)||typeof namespace!=="string"||!namespace)throw Error("Expected Claude conversation array and source namespace");
+ const rows=[];let skipped=0;
+ for(const c of data){
+  if(typeof c?.uuid!=="string"||!Array.isArray(c.chat_messages))throw Error("Unsupported Claude export");
+  let parent=null;
+  for(const m of c.chat_messages){
+   if(typeof m?.uuid!=="string"||!["human","assistant"].includes(m.sender))throw Error("Invalid Claude message");
+   const id=JSON.stringify(["claude",namespace,c.uuid,m.uuid]);
+   if(typeof m.text!=="string"){skipped++;continue}
+   rows.push({id,title:typeof c.name==="string"?c.name:"Untitled",role:m.sender==="human"?"user":"assistant",text:m.text,parent,time:Number.isFinite(Date.parse(m.created_at))?Date.parse(m.created_at)/1000:0});parent=id;
+  }
+ }
+ return {rows,skipped};
+}
+function restoreProfile(p){
+ if(p?.type!=="profile"||typeof p.id!=="string"||!p.id||!Number.isSafeInteger(p.version)||p.version<1||typeof p.tone!=="string"||!Array.isArray(p.examples)||!p.examples.every(x=>typeof x==="string")||!Array.isArray(p.boundaries)||!p.boundaries.every(x=>typeof x==="string"))throw Error("Invalid profile");
+ return {type:"profile",id:p.id,version:p.version,tone:p.tone,examples:[...p.examples],boundaries:[...p.boundaries]};
+}
+const portableApi={parsePortable,toRows,importClaude,restoreProfile};
+if(typeof module!=="undefined")module.exports=portableApi;else globalThis.Portable=portableApi;
+
