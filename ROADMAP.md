@@ -4,6 +4,19 @@
 
 See [the supported input table](README.md#import-compatibility) and [synthetic examples](fixtures). The app reads text locally, keeps the branch graph in portable records, skips exact repeats and reports conflicts. It supports encrypted local snapshots, portable backups, scoped memory review, versioned profiles and local JSON handoff. Files never promote their contents into approved context automatically.
 
+## Priority release blockers and tracked work (December 23, 2026)
+
+The four most important missing capabilities have explicit public issues. **All are open.** Do not treat an issue, a checklist, a green CI badge or a simulated browser test as proof of feature completion.
+
+| Priority | Work item | Current status | Release acceptance |
+|---|---|---|---|
+| P0 · Privacy | [#1 Independent security review](https://github.com/rioriorooo123/Memory.Vault/issues/1) | **Not independently reviewed.** Developer unit/browser tests and a preliminary threat model exist. | Independent reviewer assesses a pinned commit, publishes scope/findings and verifies high/critical remediation. No personal data in public evidence. |
+| P1 · Capacity | [#2 Larger archive support](https://github.com/rioriorooo123/Memory.Vault/issues/2) | **Not shipped.** In-memory importer caps remain 30 MiB file, 20 MiB decoded working archive and 10,000 total records. | Bounded incremental imports with cancellation/recovery, retained branches, deterministic reimport, and measured synthetic device benchmarks. |
+| P1 · Compatibility | [#3 Physical iPhone Safari verification](https://github.com/rioriorooo123/Memory.Vault/issues/3) | **Not verified on device.** Simulated-offline WebKit file selection failed to reach review; paste/parse/restore has separate browser-engine coverage. | On-device offline file-picker and paste paths, restore, storage and deletion tests with recorded iOS/browser version and fixture hashes. |
+| P2 · Companion | [#4 Model integration](https://github.com/rioriorooo123/Memory.Vault/issues/4) | **Not shipped.** Memory/context preview is manual; no model call is made by the browser app. | At least one user-run local model adapter plus deterministic mock; automatic bounded approved-memory retrieval with scope, correction, deletion and injection tests. |
+
+**Recommended order:** define safety gates and synthetic benchmarks first, improve bounded imports, verify on a physical Safari device, then connect the private/local model adapter. Independent review remains a required final release gate even if individual implementation tasks pass. Model integration must never silently upload chat histories, default to a paid API or embed private persona/history in this public repository. Keep this experimental project separate from the private desktop Ace build.
+
 ## Portable format v1
 
 Use one UTF-8 JSON object per line. The [JSON Schema](portable.schema.json) describes individual lines. The runtime additionally checks counts, IDs, same-thread links, missing sources and cycles. A timestamp is Unix seconds or null. Optional memory and profile counts support earlier manifests. This example uses a synthetic scope.
