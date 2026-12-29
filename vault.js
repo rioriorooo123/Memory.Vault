@@ -52,6 +52,17 @@ async function transform(a,zip,codec="gzip"){
     await reader.cancel();
   }
 }
+function passphraseStrength(p){
+  if(typeof p!=="string"||p.length<12)return "short";
+  const unique=new Set(p).size;
+  if(unique<=2)return "weak";
+  if(/^(.)\1+$/.test(p))return "weak";
+  if(/^(.{1,4})\1+$/.test(p))return "weak";
+  const lower=p.toLowerCase();
+  const sequences=["01234567890123456789","abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz","qwertyuiopasdfghjklzxcvbnm"];
+  if(sequences.some(seq=>seq.includes(lower)||[...seq].reverse().join("").includes(lower)))return "weak";
+  return "ok";
+}
 async function key(p,s){if(typeof p!=="string"||p.length<12)throw Error("Use at least 12 characters");const k=await cryptoApi.subtle.importKey("raw",enc.encode(p),"PBKDF2",false,["deriveKey"]);return cryptoApi.subtle.deriveKey({name:"PBKDF2",salt:s,iterations:600000,hash:"SHA-256"},k,{name:"AES-GCM",length:256},false,["encrypt","decrypt"])}
 async function encrypt(text,p,version=2) {
   const raw=enc.encode(text);
@@ -83,6 +94,6 @@ async function open(j,p) {
   if(j?.version!==1)throw Error("Expected legacy backup");
   return parse(JSON.parse(await decrypt(j,p))).rows;
 }
-const api={parse,validate,merge,search,seal,open,encrypt,decrypt,transform};
+const api={parse,validate,merge,search,seal,open,encrypt,decrypt,transform,passphraseStrength};
 if(typeof module!=="undefined")module.exports=api;else root.Vault=api;
 })(globalThis);

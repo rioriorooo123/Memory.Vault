@@ -98,14 +98,38 @@ function restore(text){
   snapshot({records,deleted});
   return {records,deleted};
 }
+function survivingAncestor(start,original,ids){
+  let node=start;const seen=new Set();
+  while(node!==null&&!ids.has(node)){
+    if(seen.has(node))return null;
+    seen.add(node);
+    node=original.get(node)?.parent_id??null;
+  }
+  return node!==null&&ids.has(node)?node:null;
+}
+function fallbackLeaf(messages){
+  if(!messages.length)return null;
+  const leaves=messages.filter(m=>!messages.some(child=>child.parent_id===m.id));
+  return (leaves.at(-1)??messages.at(-1)).id;
+}
 // A deleted message cannot leave an invalid parent, active branch or derived fact.
 function prune(records,deleted){
+  const original=new Map(records.filter(r=>r.type==="message").map(r=>[r.id,r]));
   const kept=records.filter(r=>!deleted.has(key(r)));
   const ids=new Set(kept.filter(r=>r.type==="message").map(r=>r.id));
-  return kept.filter(r=>r.type!=="memory"||r.source_ids.every(x=>ids.has(x))).map(r=>{
-    if(r.type==="conversation"&&!ids.has(r.active_leaf))return {...r,active_leaf:null};
-    if(r.type==="message"&&!ids.has(r.parent_id))return {...r,parent_id:null};
+  const repaired=kept.filter(r=>r.type!=="memory"||r.source_ids.every(x=>ids.has(x))).map(r=>{
+    if(r.type==="message"&&r.parent_id!==null&&!ids.has(r.parent_id))return {...r,parent_id:survivingAncestor(r.parent_id,original,ids)};
     return r;
+  });
+  const byConversation=new Map();
+  for(const r of repaired)if(r.type==="message"){
+    if(!byConversation.has(r.conversation_id))byConversation.set(r.conversation_id,[]);
+    byConversation.get(r.conversation_id).push(r);
+  }
+  return repaired.map(r=>{
+    if(r.type!=="conversation"||r.active_leaf===null||ids.has(r.active_leaf))return r;
+    const nextLeaf=survivingAncestor(r.active_leaf,original,ids)??fallbackLeaf(byConversation.get(r.id)??[]);
+    return {...r,active_leaf:nextLeaf};
   });
 }
 function forget(state,r){
@@ -129,20 +153,32 @@ function merge(state,incoming){
   const map=new Map(state.records.map(r=>[key(r),r]));
   const deleted=new Set(state.deleted);
   const candidates=prune(incoming,deleted);
-  let added=0,duplicates=0,conflicts=0;
+  let added=0,duplicates=0,conflicts=0,updated=0;
   const comparable=r=>JSON.stringify({...r,...(review(r)?{status:"pending"}:{})},
     (_,value)=>value&&typeof value==="object"&&!Array.isArray(value)
       ?Object.fromEntries(Object.keys(value).sort().map(k=>[k,value[k]])):value);
+  const conversationMeta=r=>JSON.stringify({provider:r.provider,source_id:r.source_id});
+  const pendingMeta=[];
   for(const r of candidates){
     const x=review(r)?{...r,scope:r.scope??"default",status:"pending"}:r;
     const old=map.get(key(x));
     if(!old){map.set(key(x),x);added++;}
     else if(comparable(old)===comparable(x))duplicates++;
+    else if(x.type==="conversation"&&old.type==="conversation"&&conversationMeta(old)===conversationMeta(x))pendingMeta.push(x);
     else conflicts++;
+  }
+  const messageIds=new Set([...map.values()].filter(r=>r.type==="message").map(r=>r.id));
+  for(const x of pendingMeta){
+    const old=map.get(key(x));
+    const title=typeof x.title==="string"?x.title:old.title;
+    const active_leaf=x.active_leaf===null||messageIds.has(x.active_leaf)?x.active_leaf:old.active_leaf;
+    const nextConversation={...old,title,active_leaf};
+    if(comparable(old)===comparable(nextConversation))duplicates++;
+    else{map.set(key(x),nextConversation);updated++;}
   }
   const next={records:[...map.values()],deleted:state.deleted};
   snapshot(next);
-  return {next,added,duplicates,conflicts,blocked:incoming.length-candidates.length};
+  return {next,added,duplicates,conflicts,updated,blocked:incoming.length-candidates.length};
 }
 function retrieve(records,scope,query="",budget=4096){
   const terms=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
