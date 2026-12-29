@@ -6,18 +6,49 @@ const LIMIT=20*1024*1024;
 function validate(rows){if(!Array.isArray(rows))throw Error("Expected messages array");const ids=new Set();return rows.map(r=>{if(!r||!["id","title","role","text"].every(k=>typeof r[k]==="string")||!r.id||ids.has(r.id))throw Error("Invalid or duplicate message ID");ids.add(r.id);return {id:r.id,title:r.title,role:r.role,text:r.text,parent:typeof r.parent==="string"?r.parent:null,time:Number.isFinite(r.time)?r.time:0}})}
 function parse(j){if(j?.format==="memory-vault"&&j.version===1)return {rows:validate(j.messages),skipped:0};if(!Array.isArray(j))throw Error("Unsupported JSON format");let rows=[],skipped=0;for(const c of j){if(!c||typeof c.id!=="string"||!c.mapping||typeof c.mapping!=="object")throw Error("Invalid conversation");for(const [id,n] of Object.entries(c.mapping)){const m=n?.message;if(!m)continue;const parts=m.content?.parts;if(!Array.isArray(parts)){skipped++;continue}skipped+=parts.filter(p=>typeof p!=="string").length;const text=parts.filter(p=>typeof p==="string").join("\n");if(text)rows.push({id:JSON.stringify([c.id,id]),title:String(c.title||"Untitled"),role:String(m.author?.role||"unknown"),text,parent:n.parent?JSON.stringify([c.id,n.parent]):null,time:m.create_time})}}return {rows:validate(rows),skipped}}
 function merge(a,b){const map=new Map(validate(a).map(r=>[r.id,r]));let conflicts=0;for(const r of validate(b)){if(map.has(r.id)){if(JSON.stringify(map.get(r.id))!==JSON.stringify(r))conflicts++}else map.set(r.id,r)}return {rows:[...map.values()],conflicts}}
+function fold(text){
+  return String(text??"").normalize("NFD").replace(/\p{M}+/gu,"").toLowerCase();
+}
 function search(rows,q){
-  const terms=q.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const terms=fold(q).trim().split(/\s+/).filter(Boolean);
   if(!terms.length)return rows;
   const titleTerms=new Map();
   return rows.filter(r=>{
     if(!titleTerms.has(r.title)){
-      const title=r.title.toLowerCase();
+      const title=fold(r.title);
       titleTerms.set(r.title,terms.filter(term=>!title.includes(term)));
     }
-    const body=r.text.toLowerCase();
+    const body=fold(r.text);
     return titleTerms.get(r.title).every(t=>body.includes(t));
   });
+}
+function shouldLock({now,last,minutes,hidden,lockHidden,unlocked}){
+  if(!unlocked)return false;
+  if(lockHidden&&hidden)return true;
+  if(!Number.isFinite(minutes)||minutes<=0)return false;
+  return now-last>=minutes*60*1000;
+}
+function explainError(err,fallback="No changes made."){
+  const message=typeof err?.message==="string"?err.message:"";
+  const map=[
+    [/Choose a file up to 30 MiB|File too large/i,"This file is larger than the 30 MiB limit."],
+    [/Decoded input too large|Archive exceeds 20 MiB/i,"Decoded content is larger than the 20 MiB working limit."],
+    [/Too many records/i,"This archive has more than 10,000 records."],
+    [/Use at least 12 characters/i,"Enter a passphrase of at least 12 characters."],
+    [/Invalid encrypted archive|Invalid encryption metadata|Unknown snapshot|Expected legacy backup/i,"This encrypted file is damaged or uses an unsupported version."],
+    [/Unsupported or mixed format|Unknown export|Unsupported JSON format|Unsupported record type|Unexpected token|unexpected keyword|Unexpected identifier|is not valid JSON|JSON\.parse|JSON Parse error|Invalid or unexpected/i,"This file type or export shape is not supported."],
+    [/Invalid or unsupported ZIP/i,"This ZIP is damaged, encrypted, or does not contain a supported conversation file."],
+    [/Local save unavailable or changed|Storage blocked/i,"Another tab changed the local save. Unlock the latest save before writing again."],
+    [/Empty session/i,"There is nothing in this session to save."],
+    [/Missing passphrase|Enter a passphrase/i,"Enter the passphrase before continuing."],
+    [/Read cancelled/i,"File reading was cancelled."],
+    [/Duplicate approved memory|Duplicate approved profile/i,"This archive has more than one approved value for the same key or profile."],
+    [/Invalid deletion history/i,"Deletion history is too large to save. Delete whole conversations to compact it."]
+  ];
+  for(const [pattern,text] of map)if(pattern.test(message))return text;
+  if(/operation-specific|decrypt|cipher|passphrase/i.test(message)||err?.name==="OperationError")return "Wrong passphrase or damaged encrypted file.";
+  if(message&&message.length<120&&!/[\n\r]/.test(message)&&!/secret|password|BEGIN /i.test(message))return message;
+  return fallback;
 }
 const b64=a=>{let s="";for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192));return btoa(s)},un=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
 // Feed typed arrays straight to the codec. WebKit can route Blob reads through
@@ -94,6 +125,6 @@ async function open(j,p) {
   if(j?.version!==1)throw Error("Expected legacy backup");
   return parse(JSON.parse(await decrypt(j,p))).rows;
 }
-const api={parse,validate,merge,search,seal,open,encrypt,decrypt,transform,passphraseStrength};
+const api={parse,validate,merge,search,fold,shouldLock,explainError,seal,open,encrypt,decrypt,transform,passphraseStrength};
 if(typeof module!=="undefined")module.exports=api;else root.Vault=api;
 })(globalThis);

@@ -1,0 +1,17 @@
+{
+  "name": "Memory.Vault",
+  "short_name": "Memory.Vault",
+  "description": "Local-first encrypted conversation archive",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#10151d",
+  "theme_color": "#10151d",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

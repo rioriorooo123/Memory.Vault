@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const setStatus=t=>{$("status").textContent=t;};
 const P=Portable;
-let state=P.empty(), revision=null, busy=false, dirty=false, limit=50, itemLimit=30, persistent=false;
+let state=P.empty(), revision=null, busy=false, dirty=false, limit=50, itemLimit=30, persistent=false, localSavePresent=false, lastActive=Date.now(), lockTimer=null;
 const scope=()=>$("scope").value.trim()||"default";
 const pass=()=>$("password").value;
 const HISTORY_LIMIT=3;
@@ -50,8 +50,8 @@ function local(action,box){
           history.onsuccess=()=>{result={current,history:history.result??[]};};
           return;
         }
-        if((current?.revision??null)!==revision){tx.abort();return;}
-        if(action==="erase"){store.delete("current");store.delete("history");result=null;return;}
+        if(action!=="eraseLocked"&&(current?.revision??null)!==revision){tx.abort();return;}
+        if(action==="erase"||action==="eraseLocked"){store.delete("current");store.delete("history");result=null;return;}
         const history=store.get("history");
         history.onsuccess=()=>{
           const previous=history.result??[];
@@ -74,9 +74,11 @@ function run(id,fn){
     $("status").setAttribute("aria-busy","true");
     document.querySelector("main").inert=true;
     try{await fn();}
-    catch{
-      setStatus(["persist","erase"].includes(id)?"Save unchanged. Check passphrase length, available storage and unlock the latest save first.":
-        "No changes made. Check the file, limits, local save and passphrase.");
+    catch(err){
+      const fallback=id==="persist"?"Save failed. The previous local save was left unchanged.":
+        id==="erase"?"Erase failed. The local save was left unchanged.":
+        "No changes made.";
+      setStatus(Vault.explainError(err,fallback));
     }finally{
       $("password").value="";
       $("passwordConfirm").value="";
@@ -89,19 +91,62 @@ function run(id,fn){
     }
   };
 }
+function dateBound(id,end){
+  const value=$(id).value;
+  if(!value)return null;
+  const stamp=Date.parse(value+(end?"T23:59:59":"T00:00:00"));
+  return Number.isFinite(stamp)?stamp/1000:null;
+}
+function fillFilters(){
+  const providers=[...new Set(state.records.filter(r=>r.type==="conversation").map(r=>r.provider))].sort();
+  const conversations=state.records.filter(r=>r.type==="conversation");
+  const provider=$("filterProvider"),conversation=$("filterConversation");
+  const keepProvider=provider.value,keepConversation=conversation.value;
+  provider.replaceChildren(element("option","All providers"),...providers.map(x=>{const o=element("option",x);o.value=x;return o;}));
+  provider.options[0].value="";
+  conversation.replaceChildren(element("option","All conversations"),...conversations.map(x=>{const o=element("option",(x.title||x.source_id).slice(0,80));o.value=x.id;return o;}));
+  conversation.options[0].value="";
+  provider.value=providers.includes(keepProvider)?keepProvider:"";
+  conversation.value=conversations.some(x=>x.id===keepConversation)?keepConversation:"";
+}
 function showMessages(){
-  const all=P.rows(state.records),rows=Vault.search(all,$("query").value);
-  $("count").textContent=rows.length+" / "+all.length;
+  fillFilters();
+  const all=P.rows(state.records);
+  const found=P.searchArchive(state.records,$("query").value,{
+    provider:$("filterProvider").value,
+    conversation:$("filterConversation").value,
+    from:dateBound("filterFrom"),
+    to:dateBound("filterTo",true)
+  });
+  $("count").textContent=found.messages.length+" / "+all.length;
   const results=$("results");results.replaceChildren();
-  for(const r of rows.slice(0,limit)){
-    const article=element("article",""),actions=element("div","");
-    actions.className="actions";
-    actions.append(button("Use as memory",()=>edit({type:"memory",scope:scope(),value:r.text,source_ids:[r.id]})),
-      button("Remove from session",()=>remove({type:"message",id:r.id})));
-    article.append(element("strong",r.title.slice(0,240)+" · "+r.role),element("p",r.text),actions);
-    results.append(article);
+  let shown=0;
+  for(const group of found.groups){
+    if(shown>=limit)break;
+    const section=element("section","");
+    section.className="group";
+    const heading=element("h3",group.title.slice(0,240)+(group.provider?" · "+group.provider:""));
+    section.append(heading);
+    if(group.conversation_id)section.append(button("Delete conversation",()=>removeConversation(group.conversation_id)));
+    for(const r of group.messages){
+      if(shown>=limit)break;
+      const article=element("article",""),actions=element("div","");
+      if(r.role==="thought")article.className="thought";
+      actions.className="actions";
+      actions.append(button("Use as memory",()=>edit({type:"memory",scope:scope(),value:r.text,source_ids:[r.id]})),
+        button("Remove from session",()=>remove({type:"message",id:r.id})));
+      const when=r.created_at?new Date(r.created_at*1000).toLocaleString():"No date";
+      article.append(element("strong",r.role+" · "+when),element("p",r.text),actions);
+      section.append(article);shown++;
+    }
+    for(const memory of group.memories){
+      const article=element("article","");
+      article.append(element("strong",memory.scope+" · "+memory.subject_key),element("p",memory.value));
+      section.append(article);
+    }
+    results.append(section);
   }
-  $("more").hidden=rows.length<=limit;
+  $("more").hidden=found.messages.length<=limit;
 }
 function preview(){
   const out=P.retrieve(state.records,scope(),$("find").value);
@@ -127,7 +172,7 @@ function showItems(){
 }
 function render(){
   showMessages();showItems();
-  $("storage").textContent=(revision?"Local save unlocked. ":"Session only. ")+(dirty?"Unsaved changes. ":"")+(persistent?"Browser storage is marked persistent. ":"")+"Use the same browser and address to reopen a local save.";
+  $("storage").textContent=(revision?"Local save unlocked. ":localSavePresent?"A local save exists and is locked. ":"Session only. ")+(dirty?"Unsaved changes. ":"")+(persistent?"Browser storage is marked persistent. ":"")+"Use the same browser and address to reopen a local save.";
   refreshHistory();
 }
 function change(next,notice){
@@ -143,7 +188,15 @@ function remove(r){
     if(!confirm("Remove this message from the session?"+extra+" Earlier backups will stay unchanged."))return;
   }else if(!confirm("Forget this item? Earlier backups will stay unchanged."))return;
   try{change(P.forget(state,r),r.type==="message"?"Message removed. Save locally to keep this change.":"Removed. Save locally to keep this change.");}
-  catch{setStatus("Removal failed. Check storage limits.");}
+  catch(err){setStatus(Vault.explainError(err,"Removal failed. Check storage limits."));}
+}
+function removeConversation(id){
+  const conversation=state.records.find(r=>r.type==="conversation"&&r.id===id);
+  if(!conversation)return;
+  const messages=state.records.filter(r=>r.type==="message"&&r.conversation_id===id);
+  if(!confirm("Delete the whole conversation \""+(conversation.title||conversation.source_id)+"\" and its "+messages.length+" messages? Earlier backups will stay unchanged."))return;
+  try{change(P.forgetConversation(state,id),"Conversation removed. Save locally to keep this change.");}
+  catch(err){setStatus(Vault.explainError(err,"Removal failed. Check storage limits."));}
 }
 function hidePasswords(){
   $("password").type="password";
@@ -161,11 +214,12 @@ function updatePassHint(){
 }
 function reset(){
   state=P.empty();revision=null;dirty=false;limit=50;itemLimit=30;
-  for(const e of document.querySelectorAll("input,textarea"))e.value=e.defaultValue;
+  for(const e of document.querySelectorAll("input,textarea"))if(!["lockMinutes","lockHidden","filterProvider","filterConversation","filterFrom","filterTo","syncUrl","accountUser","staySignedIn"].includes(e.id))e.value=e.defaultValue;
   $("origin").textContent="";$("approve").onclick=null;
   hidePasswords();updatePassHint();
   syncKeys=null;
   restoreSyncFields();
+  restoreLockFields();
   render();setStatus("Session cleared. Local saves and downloaded files are unchanged.");
 }
 async function refreshHistory(){
@@ -243,6 +297,15 @@ $("newFact").onclick=()=>edit({type:"memory",scope:scope()});
 $("newProfile").onclick=()=>edit({type:"profile",scope:scope()});
 $("scope").oninput=showItems;$("find").oninput=preview;
 $("query").oninput=()=>{limit=50;showMessages();};
+$("filterProvider").onchange=$("filterConversation").onchange=$("filterFrom").onchange=$("filterTo").onchange=()=>{limit=50;showMessages();};
+$("approveAll").onclick=()=>{
+  if(busy)return;
+  const pending=state.records.filter(r=>P.review(r)&&r.status!=="approved");
+  if(!pending.length){setStatus("No pending memories or profiles to approve.");return;}
+  if(!confirm("Approve all "+pending.length+" pending memories and profiles in this session?"))return;
+  try{change(P.approveAll(state),"Approved pending items. Save locally to keep changes.");}
+  catch(err){setStatus(Vault.explainError(err,"Approval failed. Check required fields and archive size."));}
+};
 $("more").onclick=()=>{limit+=50;showMessages();};
 $("nextItems").onclick=()=>{itemLimit+=30;showItems();};
 $("handoff").onclick=()=>plaintext("context.json",preview());
@@ -257,6 +320,18 @@ function reviewImport(report){
     dialog.onclose=()=>resolve(dialog.returnValue==="accept");
     $("acceptImport").onclick=()=>dialog.close("accept");
     $("cancelImport").onclick=()=>dialog.close("cancel");
+    dialog.showModal();
+  });
+}
+function reviewEncrypted(report){
+  const dialog=$("restoreBackup");
+  $("restoreReport").textContent=report;
+  dialog.returnValue="";
+  return new Promise(resolve=>{
+    dialog.onclose=()=>resolve(dialog.returnValue);
+    $("exactRestore").onclick=()=>dialog.close("exact");
+    $("reviewRestore").onclick=()=>dialog.close("review");
+    $("cancelRestore").onclick=()=>dialog.close("cancel");
     dialog.showModal();
   });
 }
@@ -275,7 +350,24 @@ run("pasteImport",async()=>{
 });
 async function stage(input){
   // An external file may supply historical deletions for an empty workspace only.
-  const base=!revision&&!state.records.length&&!state.deleted.length&&input.deleted?{...state,deleted:input.deleted}:state;
+  const empty=!revision&&!state.records.length&&!state.deleted.length;
+  const base=empty&&input.deleted?{...state,deleted:input.deleted}:state;
+  if(input.encrypted&&input.exact){
+    const choice=await reviewEncrypted(input.format+" · "+input.records.length+" records.");
+    if(choice==="exact"){
+      if(!empty&&!confirm("Replace this session with the exact backup? Unsaved changes will be lost.")){
+        setStatus("Import cancelled. Session unchanged.");
+        return;
+      }
+      const next=empty?input.exact:P.merge({records:[],deleted:input.exact.deleted},input.exact.records,{keepApprovals:true}).next;
+      state=next;dirty=true;render();setStatus("Encrypted backup restored with its approvals.");
+      return true;
+    }
+    if(choice!=="review"){
+      setStatus("Import cancelled. Session unchanged.");
+      return;
+    }
+  }
   const m=P.merge(base,input.records);
   const report=input.format+" · "+m.added+" new records, "+m.duplicates+" repeats, "+m.conflicts+
     " conflicts (existing kept), "+(m.updated??0)+" metadata updates, "+m.blocked+" blocked by deletions, "+input.skipped+" skipped parts.";
@@ -315,19 +407,22 @@ run("persist",async()=>{
   if(revision&&!confirm("Replace the local save using the entered passphrase?"))return;
   requestPersistence();
   const result=await local("write",box);
-  revision=result.revision;dirty=false;render();setStatus("Encrypted local save complete.");
+  revision=result.revision;dirty=false;localSavePresent=true;render();setStatus("Encrypted local save complete.");
 });
 run("unlock",async()=>{
+  if(pass().length<12){setStatus("Enter a passphrase of at least 12 characters.");return;}
   const result=await local("read");
   if(!result){setStatus("No local save at this browser address.");return;}
   const next=P.restore(await Vault.decrypt(result.box,pass()));
   if(dirty&&!confirm("Replace this session with the local save? Unsaved changes will be lost."))return;
-  reset();state=next;revision=result.revision;render();setStatus("Local save unlocked.");
+  reset();state=next;revision=result.revision;localSavePresent=true;render();setStatus("Local save unlocked.");
 });
 run("erase",async()=>{
-  if(!revision){setStatus("Unlock the local save before erasing it.");return;}
+  const current=await local("read");
+  if(!current){setStatus("No local save at this browser address.");return;}
   if(!confirm("Permanently erase this browser save and clear this session?"))return;
-  await local("erase");reset();setStatus("Local save erased. Downloaded copies remain.");
+  await local(revision?"erase":"eraseLocked");
+  localSavePresent=false;reset();setStatus("Local save erased. Downloaded copies remain.");
 });
 $("togglePassword").onclick=()=>{
   const show=$("password").type==="password";
@@ -366,8 +461,43 @@ function renderSyncStatus(){
 function clearAccountSecrets(){
   $("accountPass").value="";
   $("accountPassConfirm").value="";
+  $("accountPassNew").value="";
+  syncKeys=null;
+  hideAccountPasswords();
+  renderSyncStatus();
+}
+function hideAccountPasswords(){
+  for(const id of ["accountPass","accountPassConfirm","accountPassNew"])$(id).type="password";
+  $("toggleAccountPass").textContent="Show";
+  $("toggleAccountPass").setAttribute("aria-pressed","false");
+}
+function updateAccountPassHint(){
+  const hint=$("accountPassHint"),value=accountPass();
+  if(!value){hint.hidden=true;hint.textContent="";return;}
+  const level=Vault.passphraseStrength(value);
+  if(level==="short"){hint.hidden=false;hint.textContent="Use at least 12 characters.";return;}
+  if(level==="weak"){hint.hidden=false;hint.textContent="This passphrase looks easy to guess. A longer unique phrase is safer.";return;}
+  hint.hidden=true;hint.textContent="";
+}
+function noteSignedOut(message){
+  Sync.writeSession(null);
   syncKeys=null;
   renderSyncStatus();
+  setStatus(message||"Sign in again. This account session is no longer valid.");
+}
+async function runSync(){
+  if(!Sync.readSession()){setStatus("Sign in before syncing.");return;}
+  if(!syncKeys&&accountPass().length<12){setStatus("Enter the account passphrase to unlock sync.");return;}
+  setStatus("Syncing encrypted records…");
+  const result=await Sync.sync(state,accountPass(),syncKeys);
+  syncKeys=result;
+  state=result.state;dirty=true;render();
+  if(result.conflicts?.length)setStatus("Sync found conflicting edits. Both versions were kept. Save locally to keep the merged session.");
+  else setStatus("Sync complete. Save locally to keep the merged session.");
+}
+async function offerImmediateSync(prefix){
+  if(confirm(prefix+" Sync this session now?"))await runSync();
+  else setStatus(prefix);
 }
 async function accountAction(fn){
   if(busy)return;
@@ -377,10 +507,9 @@ async function accountAction(fn){
   document.querySelector("main").inert=true;
   try{await fn();}
   catch(err){
-    setStatus(err?.message||"Sync did not complete. Local data is unchanged.");
+    if(err?.status===401||/Sign in required/i.test(err?.message||""))noteSignedOut(Sync.explainError(err));
+    else setStatus(Sync.explainError(err));
   }finally{
-    $("accountPass").value="";
-    $("accountPassConfirm").value="";
     document.querySelector("main").inert=false;
     $("file").disabled=false;
     $("status").setAttribute("aria-busy","false");
@@ -388,58 +517,67 @@ async function accountAction(fn){
     renderSyncStatus();
   }
 }
-$("saveSyncUrl").onclick=()=>{
+$("saveSyncUrl").onclick=async()=>{
+  if(busy)return;
   try{
-    const origin=Sync.setUrl($("syncUrl").value);
-    if(!origin){setStatus("Enter a sync server URL first.");return;}
-    setStatus("Sync URL saved. Reloading to allow that server only.");
-    location.reload();
-  }catch{
-    setStatus("Use an https sync URL, or http://127.0.0.1 for local testing.");
+    const origin=Sync.normalizeUrl($("syncUrl").value);
+    if(dirty&&!confirm("Save this sync server URL? Unsaved archive changes stay in this tab."))return;
+    setStatus("Checking sync server…");
+    await Sync.checkHealth(origin);
+    Sync.setUrl(origin);
+    $("syncUrl").value=origin;
+    renderSyncStatus();
+    setStatus("Sync URL saved.");
+  }catch(err){
+    setStatus(Sync.explainError(err)||"Use an https sync URL, or http://127.0.0.1 for local testing.");
   }
 };
 $("clearSyncUrl").onclick=()=>{
+  if(dirty&&!confirm("Switch to local-only mode? Unsaved archive changes stay in this tab."))return;
   Sync.setUrl("");
   Sync.writeSession(null);
   syncKeys=null;
-  setStatus("Local-only mode. Reloading.");
-  location.reload();
+  $("syncUrl").value="";
+  renderSyncStatus();
+  setStatus("Local-only mode.");
 };
 $("createAccount").onclick=()=>accountAction(async()=>{
   if(!Sync.getUrl()){setStatus("Save a sync server URL first.");return;}
+  if(!Sync.validUsername($("accountUser").value.trim())){setStatus("Use 3 to 32 letters, numbers, underscores or hyphens for the username.");return;}
   if(accountPass().length<12){setStatus("Use at least 12 characters.");return;}
   if(accountPass()!==$("accountPassConfirm").value){setStatus("Passphrase confirmation does not match.");return;}
+  if(Vault.passphraseStrength(accountPass())==="weak"&&!confirm("This passphrase looks easy to guess. Continue anyway?")){
+    setStatus("Account creation cancelled.");return;
+  }
   if(!confirm("Create an optional sync account? A forgotten passphrase cannot recover synced data."))return;
   setStatus("Creating account and deriving keys…");
   const created=await Sync.signup({username:$("accountUser").value.trim(),passphrase:accountPass(),stay:$("staySignedIn").checked});
   syncKeys=created;
-  setStatus("Account created. Use Sync now to upload this session.");
+  $("accountPass").value="";$("accountPassConfirm").value="";
+  await offerImmediateSync("Account created.");
 });
 $("signIn").onclick=()=>accountAction(async()=>{
   if(!Sync.getUrl()){setStatus("Save a sync server URL first.");return;}
+  if(!Sync.validUsername($("accountUser").value.trim())){setStatus("Use 3 to 32 letters, numbers, underscores or hyphens for the username.");return;}
   if(accountPass().length<12){setStatus("Use at least 12 characters.");return;}
   setStatus("Signing in and deriving keys…");
   const signed=await Sync.signin({username:$("accountUser").value.trim(),passphrase:accountPass(),stay:$("staySignedIn").checked});
   syncKeys=signed;
-  setStatus("Signed in. Use Sync now to pull and merge.");
+  $("accountPass").value="";
+  await offerImmediateSync("Signed in.");
 });
-$("syncNow").onclick=()=>accountAction(async()=>{
-  if(!Sync.readSession()){setStatus("Sign in before syncing.");return;}
-  if(accountPass().length<12){setStatus("Enter the account passphrase to unlock sync.");return;}
-  setStatus("Syncing encrypted records…");
-  const result=await Sync.sync(state,accountPass());
-  syncKeys=result;
-  state=result.state;dirty=true;render();
-  setStatus("Sync complete. Save locally to keep the merged session.");
-});
+$("syncNow").onclick=()=>accountAction(runSync);
 $("changeAccountPass").onclick=()=>accountAction(async()=>{
   if(!Sync.readSession()){setStatus("Sign in before changing the account passphrase.");return;}
-  if(accountPass().length<12||$("accountPassConfirm").value.length<12){setStatus("Use at least 12 characters.");return;}
+  if(accountPass().length<12||$("accountPassNew").value.length<12){setStatus("Use at least 12 characters.");return;}
+  if(Vault.passphraseStrength($("accountPassNew").value)==="weak"&&!confirm("This passphrase looks easy to guess. Continue anyway?")){
+    setStatus("Passphrase change cancelled.");return;
+  }
   if(!confirm("Re-encrypt synced data with the new passphrase? The old passphrase will stop working."))return;
   setStatus("Re-encrypting synced records…");
-  const current=accountPass(), next=$("accountPassConfirm").value;
-  const changed=await Sync.changePassphrase(current,next);
+  const changed=await Sync.changePassphrase(accountPass(),$("accountPassNew").value);
   syncKeys=changed;
+  $("accountPass").value="";$("accountPassNew").value="";
   setStatus("Account passphrase changed. Synced records were re-encrypted.");
 });
 $("signOut").onclick=()=>accountAction(async()=>{
@@ -449,13 +587,75 @@ $("signOut").onclick=()=>accountAction(async()=>{
 });
 $("deleteAccount").onclick=()=>accountAction(async()=>{
   if(!Sync.readSession()){setStatus("Sign in before deleting the account.");return;}
-  if(accountPass().length<12){setStatus("Enter the account passphrase to delete the account.");return;}
+  if(!syncKeys&&accountPass().length<12){setStatus("Enter the account passphrase to delete the account.");return;}
   if(!confirm("Delete this account and all synced ciphertext? Local saves stay on this browser."))return;
-  await Sync.deleteAccount(accountPass());
+  await Sync.deleteAccount(accountPass(),syncKeys);
   syncKeys=null;
   setStatus("Account deleted. Local saves are unchanged.");
 });
+$("toggleAccountPass").onclick=()=>{
+  const show=$("accountPass").type==="password";
+  for(const id of ["accountPass","accountPassConfirm","accountPassNew"])$(id).type=show?"text":"password";
+  $("toggleAccountPass").textContent=show?"Hide":"Show";
+  $("toggleAccountPass").setAttribute("aria-pressed",show?"true":"false");
+};
+$("accountPass").oninput=updateAccountPassHint;
+
+function restoreLockFields(){
+  try{
+    $("lockMinutes").value=localStorage.getItem("memory-vault-lock-minutes")??"15";
+    $("lockHidden").checked=localStorage.getItem("memory-vault-lock-hidden")==="1";
+  }catch{
+    $("lockMinutes").value="15";
+    $("lockHidden").checked=false;
+  }
+}
+function saveLockFields(){
+  try{
+    localStorage.setItem("memory-vault-lock-minutes",$("lockMinutes").value);
+    localStorage.setItem("memory-vault-lock-hidden",$("lockHidden").checked?"1":"0");
+  }catch{}
+}
+function unlockedSession(){
+  return !!(revision||state.records.length||state.deleted.length);
+}
+function lockSession(reason){
+  if(busy||!unlockedSession())return;
+  if(dirty&&!confirm("Lock this tab and discard unsaved changes?")){
+    lastActive=Date.now();
+    return;
+  }
+  reset();
+  setStatus(reason);
+}
+function tickLock(){
+  const minutes=Number($("lockMinutes").value);
+  if(Vault.shouldLock({now:Date.now(),last:lastActive,minutes,hidden:document.hidden,lockHidden:$("lockHidden").checked,unlocked:unlockedSession()})){
+    lockSession(document.hidden&&$("lockHidden").checked?"Locked because this page was hidden.":"Locked after inactivity.");
+  }
+}
+function markActive(){lastActive=Date.now();}
+async function detectLocalSave(){
+  try{
+    const current=await local("read");
+    localSavePresent=!!current;
+    if(current&&!revision){
+      render();
+      setStatus("A local save exists at this address. Enter the passphrase and choose Unlock local.");
+    }
+  }catch{}
+}
+$("lockMinutes").onchange=$("lockHidden").onchange=()=>{saveLockFields();markActive();};
+for(const event of ["pointerdown","keydown","mousemove","touchstart"])window.addEventListener(event,markActive,{passive:true});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)tickLock();});
+lockTimer=setInterval(tickLock,15000);
+
+if(location.protocol==="http:"||location.protocol==="https:"){
+  if(navigator.serviceWorker)navigator.serviceWorker.register("sw.js").catch(()=>{});
+}
 
 requestPersistence();
 restoreSyncFields();
+restoreLockFields();
 render();
+detectLocalSave();

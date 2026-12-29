@@ -1,5 +1,7 @@
 *.vault.json
 conversations.json
+conversations-*.json
+conversations (*).json
 private/
 exports/
 .env
@@ -15,6 +17,11 @@ node_modules/
 profile.json
 context.json
 MyActivity.json
+MyActivity (*).json
+chat.html
+user.json
+message_feedback.json
+Takeout/
 test-results/
 playwright-report/
 server/data/

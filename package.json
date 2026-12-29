@@ -1,0 +1,19 @@
+{
+  "name": "memory-vault",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Local-first encrypted conversation archive",
+  "scripts": {
+    "test": "node --test test.js server/test.js",
+    "lint": "eslint . && prettier --check eslint.config.js playwright.config.cjs package.json manifest.webmanifest .prettierrc.json .github/workflows/test.yml .github/workflows/browser.yml",
+    "benchmark": "node benchmark.cjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1",
+    "eslint": "9.39.1",
+    "prettier": "3.6.2"
+  }
+}

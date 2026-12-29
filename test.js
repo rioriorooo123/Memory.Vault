@@ -50,7 +50,8 @@ test("Claude blocks and dates, distinct source labels and overlap",async()=>{
 });
 test("Gemini activity never synthesizes answers, contents map model roles",async()=>{
   const log=I.provider(fixture("gemini"));
-  assert.deepEqual(P.rows(log.records).map(r=>r.role),["activity"]);
+  assert.deepEqual(P.rows(log.records).map(r=>r.role),["user"]);
+  assert.equal(P.rows(log.records).some(r=>r.role==="assistant"),false);
   const r=await I.read(JSON.stringify({contents:[{role:"model",parts:[{text:"Hi"}]}]}));
   assert.equal(P.rows(r.records)[0].role,"assistant");
 });
@@ -78,7 +79,7 @@ test("ZIP extracts one JSON entry, rejects traversal, damage and expansion",asyn
 test("legacy encrypted backups keep titles and remain readable",async()=>{
   const pass="synthetic passphrase";
   const r=await I.read(JSON.stringify(await v.seal(sample,pass)),pass);
-  assert.deepEqual(P.rows(r.records),sample);
+  assert.deepEqual(P.rows(r.records).map(({id,title,role,text,parent,time})=>({id,title,role,text,parent,time})),sample);
 });
 test("encrypted snapshot preserves approvals locally and quarantines file imports",async()=>{
   const s=P.approve(P.approve(seeded(),fact),profile);
@@ -202,4 +203,159 @@ test("sync URL helper rejects remote http and keeps an empty default",()=>{
   assert.throws(()=>Sync.normalizeUrl("http://example.com"));
   assert.equal(Sync.normalizeUrl("http://127.0.0.1:8787"),"http://127.0.0.1:8787");
   assert.equal(Sync.normalizeUrl("https://sync.example.com/path"),"https://sync.example.com");
+  assert.equal(Sync.validUsername("device-b"),true);
+  assert.equal(Sync.validUsername("no"),false);
+  assert.match(Sync.explainError(Error("Failed to fetch")),/Can't reach the sync server/);
+  assert.match(Sync.explainError(Error("Invalid username")),/hyphens/);
 });
+test("sync merge takes newer remote records when local is unchanged and keeps approval",()=>{
+  const memory=(value,status="approved")=>({type:"memory",id:"color",subject_key:"lamp.color",scope:"studio",value,status,source_ids:["demo:c:a"]});
+  const conversation={type:"conversation",id:"demo:c",provider:"generic",source_id:"c",active_leaf:"demo:c:a",title:"Demo"};
+  const message={type:"message",id:"demo:c:a",conversation_id:"demo:c",source_id:"a",parent_id:null,role:"user",created_at:null,parts:[{kind:"text",text:"Blue lamp"}]};
+  const baseState={records:[conversation,message,memory("green")],deleted:[]};
+  const local={records:[conversation,message,memory("green")],deleted:[]};
+  const remote={records:[conversation,message,memory("blue")],deleted:[]};
+  const prints=Object.fromEntries(baseState.records.map(r=>[JSON.stringify([r.type,r.id]),Sync.fingerprint(r)]));
+  const merged=Sync.mergeStates(local,remote,{records:prints,deleted:[]});
+  assert.equal(merged.records.find(r=>r.id==="color").value,"blue");
+  assert.equal(merged.records.find(r=>r.id==="color").status,"approved");
+  const conflict=Sync.mergeStates(
+    {records:[conversation,message,memory("local")],deleted:[]},
+    {records:[conversation,message,memory("remote")],deleted:[]},
+    {records:prints,deleted:[]}
+  );
+  assert.equal(conflict.conflicts.length,1);
+  assert.equal(conflict.records.filter(r=>r.type==="memory").length,2);
+  assert.equal(conflict.records.some(r=>r.value==="local"),true);
+  assert.equal(conflict.records.some(r=>r.value==="remote"&&r.status==="pending"),true);
+});
+
+test("search folds accents, includes memories and groups conversations",()=>{
+  const accented=P.merge(P.empty(),[
+    {...conv,title:"Café notes",provider:"generic",active_leaf:"demo:c:a"},
+    {...msg("a",null),parts:[{kind:"text",text:"Crème brûlée"}]}
+  ]).next;
+  const withMemory=P.approve(accented,{...fact,value:"creme",source_ids:["demo:c:a"]});
+  assert.equal(v.search(P.rows(withMemory.records),"creme brulee").length,1);
+  const found=P.searchArchive(withMemory.records,"creme");
+  assert.equal(found.messages.length,1);
+  assert.equal(found.memories.length,1);
+  assert.equal(found.groups[0].title,"Café notes");
+  assert.equal(P.searchArchive(withMemory.records,"creme",{provider:"claude"}).messages.length,0);
+  assert.equal(P.searchArchive(withMemory.records,"",( {conversation:"demo:c"} )).messages.length,1);
+});
+test("auto-lock helper waits for idle time or a hidden page",()=>{
+  assert.equal(v.shouldLock({now:1000,last:0,minutes:15,hidden:false,lockHidden:false,unlocked:true}),false);
+  assert.equal(v.shouldLock({now:15*60*1000,last:0,minutes:15,hidden:false,lockHidden:false,unlocked:true}),true);
+  assert.equal(v.shouldLock({now:1000,last:0,minutes:0,hidden:true,lockHidden:true,unlocked:true}),true);
+  assert.equal(v.shouldLock({now:1000,last:0,minutes:15,hidden:true,lockHidden:true,unlocked:false}),false);
+});
+test("error helper names file, size, passphrase and stale-tab failures",()=>{
+  assert.match(v.explainError(Error("Choose a file up to 30 MiB")),/30 MiB/);
+  assert.match(v.explainError(Error("Unsupported or mixed format")),/not supported/);
+  assert.match(v.explainError(Error("Use at least 12 characters")),/12 characters/);
+  assert.match(v.explainError(Error("Local save unavailable or changed")),/Another tab/);
+  assert.match(v.explainError({name:"OperationError",message:"operation failed"}),/Wrong passphrase/);
+  assert.equal(v.explainError(Error("secret lamp text\nprivate"),"No changes made."),"No changes made.");
+});
+test("ChatGPT import keeps voice, code and separate thought turns",()=>{
+  const data=[{id:"voice",title:"Voice",current_node:"code",mapping:{
+    root:{message:null},
+    spoken:{parent:"root",message:{author:{role:"user"},create_time:1,content:{content_type:"multimodal_text",parts:[{content_type:"audio_transcription",text:"Spoken question"}]}}},
+    hidden:{parent:"spoken",message:{author:{role:"assistant"},create_time:2,content:{content_type:"thoughts",thoughts:[{summary:"Plan",content:"Hidden plan"}]}}},
+    code:{parent:"hidden",message:{author:{role:"assistant"},create_time:3,content:{content_type:"code",language:"python",text:"print(1)"}}}
+  }}];
+  const rows=P.rows(I.provider(data).records);
+  assert.equal(rows.some(r=>r.text.includes("Spoken question")),true);
+  assert.equal(rows.some(r=>r.role==="thought"&&r.text.includes("Hidden plan")),true);
+  assert.equal(rows.some(r=>r.text.includes("print(1)")),true);
+  assert.equal(rows.find(r=>r.role==="thought").text.includes("print(1)"),false);
+});
+test("Gemini activity keeps answers and mixed Takeout files keep Gemini rows",()=>{
+  const mixed=[
+    {header:"YouTube",title:"Watched a clip",time:"2025-01-01T00:00:00Z"},
+    {header:"Gemini Apps",title:"Prompted Choose a color",time:"2025-01-01T00:00:01Z",safeHtmlItem:[{html:"<p>Blue &amp; green</p>"}]}
+  ];
+  const parsed=I.provider(mixed);
+  const rows=P.rows(parsed.records);
+  assert.equal(parsed.skipped,1);
+  assert.equal(rows[0].text,"Choose a color");
+  assert.equal(rows[1].role,"assistant");
+  assert.equal(rows[1].text.includes("Blue & green"),true);
+});
+test("generated IDs use content hashes so overlapping exports do not collide",()=>{
+  const first=I.provider([{role:"user",content:"alpha"},{role:"assistant",content:"beta"}]);
+  const overlap=I.provider([{role:"assistant",content:"beta"},{role:"user",content:"gamma"}]);
+  const merged=P.merge(P.merge(P.empty(),first.records).next,overlap.records);
+  assert.equal(P.rows(merged.next.records).map(r=>r.text).sort().join(","),"alpha,beta,gamma");
+  assert.equal(P.rows(merged.next.records).filter(r=>r.text==="beta").length,1);
+});
+test("exact restore keeps approvals and bulk approval accepts pending items",async()=>{
+  const approved=P.approve(P.approve(seeded(),fact),profile);
+  const box=await v.encrypt(P.snapshot(approved),"synthetic passphrase");
+  const imported=await I.read(JSON.stringify(box),"synthetic passphrase");
+  assert.equal(imported.encrypted,true);
+  const reviewed=P.merge(P.empty(),imported.records).next;
+  assert.equal(P.retrieve(reviewed.records,"studio").memories.length,0);
+  const exact=P.merge(P.empty(),imported.exact.records,{keepApprovals:true}).next;
+  assert.deepEqual(P.retrieve(exact.records,"studio").memories,[{key:"lamp.color",value:"green"}]);
+  const bulk=P.approveAll(reviewed);
+  assert.equal(P.retrieve(bulk.records,"studio").profile.tone,"concise");
+});
+test("deleting a conversation compact deletion history and blocks reimport",()=>{
+  const start=P.merge(P.empty(),records).next;
+  const removed=P.forgetConversation(start,"demo:c");
+  assert.equal(removed.records.length,0);
+  assert.equal(removed.deleted.includes(JSON.stringify(["conversation","demo:c"])),true);
+  assert.equal(removed.deleted.some(item=>item.includes("demo:c:a")),false);
+  const again=P.merge(removed,records);
+  assert.equal(again.next.records.length,0);
+  assert.ok(again.blocked>=1);
+});
+test("unknown record fields are stripped and duplicate approvals are rejected",()=>{
+  const cleaned=P.validate([{...conv,extra:"nope"},...records.slice(1)]);
+  assert.equal("extra" in cleaned[0],false);
+  const approved=P.approve(P.approve(seeded(),fact),profile);
+  assert.throws(()=>P.validate([...approved.records,{...fact,id:"other",status:"approved"}]));
+});
+function crc32(buf){
+  let check=-1;
+  for(const b of buf){check^=b;for(let i=0;i<8;i++)check=(check>>>1)^((check&1)?0xedb88320:0);}
+  return ~check>>>0;
+}
+function storedZip(files){
+  const locals=[],centrals=[];
+  let offset=0;
+  for(const file of files){
+    const name=Buffer.from(file.name),data=Buffer.from(file.data),crc=crc32(data);
+    const local=Buffer.alloc(30+name.length);
+    local.writeUInt32LE(0x04034b50,0);local.writeUInt16LE(20,4);local.writeUInt16LE(0,6);local.writeUInt16LE(0,8);
+    local.writeUInt32LE(crc,14);local.writeUInt32LE(data.length,18);local.writeUInt32LE(data.length,22);local.writeUInt16LE(name.length,26);
+    name.copy(local,30);
+    const central=Buffer.alloc(46+name.length);
+    central.writeUInt32LE(0x02014b50,0);central.writeUInt16LE(20,4);central.writeUInt16LE(20,6);central.writeUInt16LE(0,8);
+    central.writeUInt32LE(crc,16);central.writeUInt32LE(data.length,20);central.writeUInt32LE(data.length,24);central.writeUInt16LE(name.length,28);
+    central.writeUInt32LE(offset,42);name.copy(central,46);
+    locals.push(local,data);centrals.push(central);offset+=local.length+data.length;
+  }
+  const dir=Buffer.concat(centrals),end=Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50,0);end.writeUInt16LE(files.length,8);end.writeUInt16LE(files.length,10);
+  end.writeUInt32LE(dir.length,12);end.writeUInt32LE(offset,16);
+  return Buffer.concat([...locals,dir,end]);
+}
+test("ZIP imports ignore nested archives and read multiple conversation files",async()=>{
+  const zip=storedZip([
+    {name:"export/conversations.json",data:JSON.stringify(fixture("chatgpt"))},
+    {name:"export/conversations-001.json",data:JSON.stringify(fixture("claude"))},
+    {name:"export/nested.zip",data:"PK fake"},
+    {name:"export/file-attachment.bin",data:"binary"}
+  ]);
+  const loaded=await I.load(new Blob([zip]));
+  assert.equal(P.rows(loaded.records).length,5);
+  await assert.rejects(I.unzip(storedZip([{name:"../conversations.json",data:"[]"}])));
+});
+test("encrypted import without a passphrase asks for one",async()=>{
+  const box=await v.encrypt(P.snapshot(seeded()),"synthetic passphrase");
+  await assert.rejects(I.read(JSON.stringify(box),""),/passphrase/i);
+});
+
