@@ -6,7 +6,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { URL } = require("node:url");
 
-const USERNAME_RE = /^[a-zA-Z0-9_]{3,32}$/;
+const USERNAME_RE = /^[a-zA-Z0-9_-]{3,32}$/;
 const RECORD_ID_RE = /^[A-Za-z0-9._~-]{1,16000}$/;
 const AUTH_KEY_RE = /^[A-Za-z0-9+/]{43}=$/;
 const SALT_RE = /^[A-Za-z0-9+/]{22}==$/;

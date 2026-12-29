@@ -9,6 +9,8 @@
   const URL_KEY = "memory-vault-sync-url";
   const SESSION_KEY = "memory-vault-sync-session";
   const STATUS_KEY = "memory-vault-sync-status";
+  const BASE_KEY = "memory-vault-sync-base";
+  const USERNAME_RE = /^[a-zA-Z0-9_-]{3,32}$/;
   const P = () => root.Portable || require("./portable");
 
   const b64 = (a) => {
@@ -165,7 +167,12 @@
     const headers = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (token) headers.Authorization = "Bearer " + token;
-    const res = await fetch(base + path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+    let res;
+    try {
+      res = await fetch(base + path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+    } catch {
+      throw Error("Can't reach the sync server. Check the address or your connection.");
+    }
     const text = await res.text();
     let data = {};
     try {
@@ -190,7 +197,41 @@
     return b64url(logical);
   }
 
+  function assertUsername(username) {
+    if (!USERNAME_RE.test(username || "")) throw Error("Use 3 to 32 letters, numbers, underscores or hyphens for the username.");
+  }
+
+  async function checkHealth(origin = getUrl()) {
+    if (!origin) throw Error("Set a sync server URL first");
+    let res;
+    try {
+      res = await fetch(origin + "/health", { headers: { Accept: "application/json" } });
+    } catch {
+      throw Error("Can't reach the sync server. Check the address or your connection.");
+    }
+    if (!res.ok) throw Error("The sync server did not answer a health check.");
+    return true;
+  }
+
+  function explainError(err) {
+    const message = typeof err?.message === "string" ? err.message : "";
+    if (/Failed to fetch|Load failed|NetworkError|Can't reach the sync server/i.test(message) || err?.name === "TypeError") {
+      return "Can't reach the sync server. Check the address or your connection.";
+    }
+    const map = {
+      "Invalid signup payload": "Check the username and try creating the account again.",
+      "Invalid signin payload": "Check the username and passphrase.",
+      "Invalid username": "Use 3 to 32 letters, numbers, underscores or hyphens for the username.",
+      "Invalid credentials": "The username or passphrase is incorrect.",
+      "Sign in required": "Sign in again. This account session is no longer valid.",
+      "Username taken": "That username is already taken.",
+      "Revision conflict": "Another device synced at the same time. Sync again to merge both copies."
+    };
+    return map[message] || message || "Sync did not complete. Local data is unchanged.";
+  }
+
   async function signup({ url, username, passphrase, stay }) {
+    assertUsername(username);
     const origin = url ? setUrl(url) : getUrl();
     const keys = await makeAccountKeys(passphrase);
     const result = await api("/v1/auth/signup", {
@@ -204,6 +245,7 @@
   }
 
   async function signin({ url, username, passphrase, stay }) {
+    assertUsername(username);
     const origin = url ? setUrl(url) : getUrl();
     const salts = await api("/v1/auth/salts?username=" + encodeURIComponent(username), { url: origin });
     const keys = await unlockKeys(passphrase, salts.authSalt, salts.encSalt);
@@ -221,7 +263,15 @@
     const session = readSession();
     if (!session) throw Error("Sign in first");
     const keys = await unlockKeys(passphrase, session.authSalt, session.encSalt);
-    await api("/v1/account", { token: session.token });
+    try {
+      await api("/v1/account", { token: session.token });
+    } catch (err) {
+      if (err.status === 401) {
+        writeSession(null);
+        throw Error("Sign in required");
+      }
+      throw err;
+    }
     return { session, encKey: keys.encKey, authKey: keys.authKey };
   }
 
@@ -235,29 +285,108 @@
     writeSession(null);
   }
 
-  async function deleteAccount(passphrase) {
-    const unlocked = await unlockSession(passphrase);
+  async function deleteAccount(passphrase, existingKeys) {
+    const unlocked = existingKeys?.authKey && existingKeys?.session ? existingKeys : await unlockSession(passphrase);
     await api("/v1/account", { method: "DELETE", token: unlocked.session.token, body: { authKey: unlocked.authKey } });
     writeSession(null);
     writeStatus(null);
+    try { localStorage.removeItem(BASE_KEY); } catch {}
   }
 
   function pruneDeleted(state) {
     const Portable = P();
     const deleted = new Set(state.deleted);
-    const records = state.records.filter((r) => !deleted.has(JSON.stringify([r.type, r.id])));
+    const records = Portable.prune(state.records, deleted);
     return { records, deleted: state.deleted };
   }
 
-  function mergeStates(local, remote) {
+  function comparable(record) {
+    return JSON.stringify(record, (_, value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, value[k]]))
+        : value
+    );
+  }
+  function recordKey(record) {
+    return JSON.stringify([record.type, record.id]);
+  }
+  function fingerprint(record) {
+    const text = comparable(record);
+    let hash = 2166136261;
+    for (let i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(16) + "-" + text.length.toString(16);
+  }
+  function readBase() {
+    try {
+      return JSON.parse(localStorage.getItem(BASE_KEY) || "null");
+    } catch {
+      return null;
+    }
+  }
+  function writeBase(state, username) {
+    const records = {};
+    for (const record of state.records || []) records[recordKey(record)] = fingerprint(record);
+    localStorage.setItem(BASE_KEY, JSON.stringify({ username: username || "", records, deleted: state.deleted || [] }));
+  }
+  function conflictCopy(record) {
+    const suffix = "::conflict::" + fingerprint(record);
+    const copy = { ...record, id: (record.id + suffix).slice(0, 2048) };
+    if (copy.type === "memory" || copy.type === "profile") copy.status = "pending";
+    if (copy.type === "conversation") {
+      copy.title = ((record.title || record.source_id || "Conversation") + " (conflict)").slice(0, 2048);
+      copy.active_leaf = null;
+    }
+    if (copy.type === "message") copy.conversation_id = record.conversation_id;
+    return copy;
+  }
+  function mergeStates(local, remote, base = readBase()) {
     const Portable = P();
     const deleted = [...new Set([...(local.deleted || []), ...(remote.deleted || [])])];
     const localPruned = pruneDeleted({ records: local.records, deleted });
     const remotePruned = pruneDeleted({ records: remote.records, deleted });
-    const merged = Portable.merge({ records: localPruned.records, deleted }, remotePruned.records);
-    const next = pruneDeleted({ records: merged.next.records, deleted });
+    const localMap = new Map(localPruned.records.map((r) => [recordKey(r), r]));
+    const remoteMap = new Map(remotePruned.records.map((r) => [recordKey(r), r]));
+    const baseRecords = base?.records || {};
+    const merged = [];
+    const conflicts = [];
+    const seen = new Set();
+    for (const [key, localRecord] of localMap) {
+      seen.add(key);
+      const remoteRecord = remoteMap.get(key);
+      if (!remoteRecord) {
+        merged.push(localRecord);
+        continue;
+      }
+      if (comparable(localRecord) === comparable(remoteRecord)) {
+        merged.push(localRecord);
+        continue;
+      }
+      const basePrint = baseRecords[key];
+      const localUnchanged = basePrint && fingerprint(localRecord) === basePrint;
+      const remoteUnchanged = basePrint && fingerprint(remoteRecord) === basePrint;
+      if (localUnchanged && !remoteUnchanged) {
+        merged.push(remoteRecord);
+        continue;
+      }
+      if (remoteUnchanged && !localUnchanged) {
+        merged.push(localRecord);
+        continue;
+      }
+      merged.push(localRecord);
+      const copy = conflictCopy(remoteRecord);
+      if (!localMap.has(recordKey(copy)) && !remoteMap.has(recordKey(copy))) merged.push(copy);
+      conflicts.push({ id: localRecord.id, type: localRecord.type });
+    }
+    for (const [key, remoteRecord] of remoteMap) {
+      if (seen.has(key)) continue;
+      merged.push(remoteRecord);
+    }
+    const next = pruneDeleted({ records: merged, deleted });
     Portable.snapshot(next);
-    return next;
+    return Object.assign(next, { conflicts });
   }
 
   async function pullState(session, encKey) {
@@ -334,19 +463,28 @@
     }
   }
 
-  async function sync(localState, passphrase) {
-    const unlocked = await unlockSession(passphrase);
+  async function sync(localState, passphrase, existingKeys) {
+    const unlocked = existingKeys?.encKey && existingKeys?.session
+      ? existingKeys
+      : await unlockSession(passphrase);
     let lastError;
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
         const pulled = await pullState(unlocked.session, unlocked.encKey);
         const merged = mergeStates(localState, pulled.state);
+        const conflicts = merged.conflicts || [];
+        delete merged.conflicts;
         await pushState(unlocked.session, unlocked.encKey, merged, pulled.revisions);
-        const status = { at: Date.now(), records: merged.records.length, username: unlocked.session.username };
+        writeBase(merged, unlocked.session.username);
+        const status = { at: Date.now(), records: merged.records.length, username: unlocked.session.username, conflicts: conflicts.length };
         writeStatus(status);
-        return { state: merged, status, encKey: unlocked.encKey, authKey: unlocked.authKey, session: unlocked.session };
+        return { state: merged, status, conflicts, encKey: unlocked.encKey, authKey: unlocked.authKey, session: unlocked.session };
       } catch (err) {
         lastError = err;
+        if (err.status === 401) {
+          writeSession(null);
+          throw Error("Sign in required");
+        }
         if (err.status !== 409) throw err;
       }
     }
@@ -400,6 +538,12 @@
     splitPlain,
     chunkLogical,
     mergeStates,
+    fingerprint,
+    readBase,
+    writeBase,
+    checkHealth,
+    explainError,
+    validUsername: (username) => USERNAME_RE.test(username || ""),
     signup,
     signin,
     unlockSession,
