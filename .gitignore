@@ -17,3 +17,5 @@ context.json
 MyActivity.json
 test-results/
 playwright-report/
+server/data/
+server/data-test/

@@ -178,3 +178,28 @@ test("offline gzip works on multiple chunks without Blob I/O",async()=>{
     assert.deepEqual(await v.transform(packed,false),data);
   }finally{globalThis.Blob=before;}
 });
+
+const Sync=require("./sync");
+test("sync record encryption binds ciphertext to the record id",async()=>{
+  const keys=await Sync.makeAccountKeys("synthetic passphrase");
+  const blob=await Sync.encryptBlob(keys.encKey,"record:demo","secret lamp");
+  assert.equal(blob.includes("secret lamp"),false);
+  assert.equal(await Sync.decryptBlob(keys.encKey,"record:demo",blob),"secret lamp");
+  await assert.rejects(Sync.decryptBlob(keys.encKey,"record:other",blob));
+  assert.notEqual(keys.authSalt,keys.encSalt);
+});
+test("sync chunking keeps unicode intact and merge prefers deletions",()=>{
+  const text=("灯"+ "a".repeat(50)).repeat(4000);
+  const parts=Sync.splitPlain(text);
+  assert.ok(parts.length>1);
+  assert.equal(parts.join(""),text);
+  const local={records:[{type:"conversation",id:"demo:c",provider:"generic",source_id:"c",active_leaf:null,title:"Demo"}],deleted:[JSON.stringify(["conversation","demo:c"])]};
+  const remote={records:[{type:"conversation",id:"demo:c",provider:"generic",source_id:"c",active_leaf:null,title:"Demo"}],deleted:[]};
+  const merged=Sync.mergeStates(local,remote);
+  assert.equal(merged.records.length,0);
+});
+test("sync URL helper rejects remote http and keeps an empty default",()=>{
+  assert.throws(()=>Sync.normalizeUrl("http://example.com"));
+  assert.equal(Sync.normalizeUrl("http://127.0.0.1:8787"),"http://127.0.0.1:8787");
+  assert.equal(Sync.normalizeUrl("https://sync.example.com/path"),"https://sync.example.com");
+});
