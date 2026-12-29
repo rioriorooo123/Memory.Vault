@@ -1,0 +1,14 @@
+{
+  "name": "memory-vault-sync",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Optional end-to-end encrypted sync server for Memory.Vault",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

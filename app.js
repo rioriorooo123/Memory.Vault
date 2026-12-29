@@ -164,6 +164,8 @@ function reset(){
   for(const e of document.querySelectorAll("input,textarea"))e.value=e.defaultValue;
   $("origin").textContent="";$("approve").onclick=null;
   hidePasswords();updatePassHint();
+  syncKeys=null;
+  restoreSyncFields();
   render();setStatus("Session cleared. Local saves and downloaded files are unchanged.");
 }
 async function refreshHistory(){
@@ -340,5 +342,120 @@ window.addEventListener("beforeunload",event=>{
   event.preventDefault();
   event.returnValue="";
 });
+
+let syncKeys=null;
+function accountPass(){return $("accountPass").value;}
+function restoreSyncFields(){
+  $("syncUrl").value=Sync.getUrl();
+  const session=Sync.readSession();
+  if(session?.username)$("accountUser").value=session.username;
+  $("staySignedIn").checked=!!session?.stay;
+  renderSyncStatus();
+}
+function renderSyncStatus(){
+  const session=Sync.readSession();
+  const last=Sync.readStatus();
+  const url=Sync.getUrl();
+  const bits=[];
+  bits.push(url?"Sync server: "+url+".":"No sync server URL. Local-only mode.");
+  bits.push(session?"Signed in as "+session.username+".":"Not signed in.");
+  if(session&&!syncKeys)bits.push("Enter the account passphrase and sync to unlock encrypted data.");
+  if(last?.at)bits.push("Last sync: "+new Date(last.at).toLocaleString()+".");
+  $("syncStatus").textContent=bits.join(" ");
+}
+function clearAccountSecrets(){
+  $("accountPass").value="";
+  $("accountPassConfirm").value="";
+  syncKeys=null;
+  renderSyncStatus();
+}
+async function accountAction(fn){
+  if(busy)return;
+  busy=true;
+  $("file").disabled=true;
+  $("status").setAttribute("aria-busy","true");
+  document.querySelector("main").inert=true;
+  try{await fn();}
+  catch(err){
+    setStatus(err?.message||"Sync did not complete. Local data is unchanged.");
+  }finally{
+    $("accountPass").value="";
+    $("accountPassConfirm").value="";
+    document.querySelector("main").inert=false;
+    $("file").disabled=false;
+    $("status").setAttribute("aria-busy","false");
+    busy=false;
+    renderSyncStatus();
+  }
+}
+$("saveSyncUrl").onclick=()=>{
+  try{
+    const origin=Sync.setUrl($("syncUrl").value);
+    if(!origin){setStatus("Enter a sync server URL first.");return;}
+    setStatus("Sync URL saved. Reloading to allow that server only.");
+    location.reload();
+  }catch{
+    setStatus("Use an https sync URL, or http://127.0.0.1 for local testing.");
+  }
+};
+$("clearSyncUrl").onclick=()=>{
+  Sync.setUrl("");
+  Sync.writeSession(null);
+  syncKeys=null;
+  setStatus("Local-only mode. Reloading.");
+  location.reload();
+};
+$("createAccount").onclick=()=>accountAction(async()=>{
+  if(!Sync.getUrl()){setStatus("Save a sync server URL first.");return;}
+  if(accountPass().length<12){setStatus("Use at least 12 characters.");return;}
+  if(accountPass()!==$("accountPassConfirm").value){setStatus("Passphrase confirmation does not match.");return;}
+  if(!confirm("Create an optional sync account? A forgotten passphrase cannot recover synced data."))return;
+  setStatus("Creating account and deriving keys…");
+  const created=await Sync.signup({username:$("accountUser").value.trim(),passphrase:accountPass(),stay:$("staySignedIn").checked});
+  syncKeys=created;
+  setStatus("Account created. Use Sync now to upload this session.");
+});
+$("signIn").onclick=()=>accountAction(async()=>{
+  if(!Sync.getUrl()){setStatus("Save a sync server URL first.");return;}
+  if(accountPass().length<12){setStatus("Use at least 12 characters.");return;}
+  setStatus("Signing in and deriving keys…");
+  const signed=await Sync.signin({username:$("accountUser").value.trim(),passphrase:accountPass(),stay:$("staySignedIn").checked});
+  syncKeys=signed;
+  setStatus("Signed in. Use Sync now to pull and merge.");
+});
+$("syncNow").onclick=()=>accountAction(async()=>{
+  if(!Sync.readSession()){setStatus("Sign in before syncing.");return;}
+  if(accountPass().length<12){setStatus("Enter the account passphrase to unlock sync.");return;}
+  setStatus("Syncing encrypted records…");
+  const result=await Sync.sync(state,accountPass());
+  syncKeys=result;
+  state=result.state;dirty=true;render();
+  setStatus("Sync complete. Save locally to keep the merged session.");
+});
+$("changeAccountPass").onclick=()=>accountAction(async()=>{
+  if(!Sync.readSession()){setStatus("Sign in before changing the account passphrase.");return;}
+  if(accountPass().length<12||$("accountPassConfirm").value.length<12){setStatus("Use at least 12 characters.");return;}
+  if(!confirm("Re-encrypt synced data with the new passphrase? The old passphrase will stop working."))return;
+  setStatus("Re-encrypting synced records…");
+  const current=accountPass(), next=$("accountPassConfirm").value;
+  const changed=await Sync.changePassphrase(current,next);
+  syncKeys=changed;
+  setStatus("Account passphrase changed. Synced records were re-encrypted.");
+});
+$("signOut").onclick=()=>accountAction(async()=>{
+  await Sync.signout();
+  syncKeys=null;
+  setStatus("Signed out. Local data is unchanged.");
+});
+$("deleteAccount").onclick=()=>accountAction(async()=>{
+  if(!Sync.readSession()){setStatus("Sign in before deleting the account.");return;}
+  if(accountPass().length<12){setStatus("Enter the account passphrase to delete the account.");return;}
+  if(!confirm("Delete this account and all synced ciphertext? Local saves stay on this browser."))return;
+  await Sync.deleteAccount(accountPass());
+  syncKeys=null;
+  setStatus("Account deleted. Local saves are unchanged.");
+});
+
 requestPersistence();
+restoreSyncFields();
 render();

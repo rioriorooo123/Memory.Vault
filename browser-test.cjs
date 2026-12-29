@@ -319,3 +319,67 @@ test('reimport applies a newer conversation title after review',async({page})=>{
   await expect(page.getByText('Original title')).toHaveCount(0);
   await expect(page.getByText('Keep this turn')).toBeVisible();
 });
+test('optional encrypted account sync stays off until configured and round-trips',async({page,browser})=>{
+  test.setTimeout(180000);
+  page.on('dialog',d=>d.accept());
+  const syncPass='synthetic sync passphrase';
+  await page.goto(url);
+  await expect(page.locator('#syncUrl')).toHaveValue('');
+  await page.locator('#demo').click();
+  await page.locator('#syncUrl').fill('http://127.0.0.1:8787');
+  await page.locator('#saveSyncUrl').click();
+  await page.waitForURL(url);
+  await expect(page.locator('#syncUrl')).toHaveValue('http://127.0.0.1:8787');
+  const user='user'+Date.now()+Math.floor(Math.random()*1000);
+  await page.locator('#accountUser').fill(user);
+  await page.locator('#accountPass').fill(syncPass);
+  await page.locator('#accountPassConfirm').fill(syncPass);
+  await page.locator('#createAccount').click();
+  await expect(page.locator('#status')).toContainText('Account created');
+  await page.locator('#demo').click();
+  await page.locator('#accountPass').fill(syncPass);
+  await page.locator('#syncNow').click();
+  await expect(page.locator('#status')).toContainText('Sync complete');
+  await expect(page.locator('#syncStatus')).toContainText('Last sync');
+  const stored=await page.evaluate(()=>JSON.stringify({local:{...localStorage},session:{...sessionStorage}}));
+  expect(stored).not.toContain(syncPass);
+  const other=await browser.newPage();
+  other.on('dialog',d=>d.accept());
+  await other.goto(url);
+  await other.locator('#syncUrl').fill('http://127.0.0.1:8787');
+  await other.locator('#saveSyncUrl').click();
+  await other.waitForURL(url);
+  await other.locator('#accountUser').fill(user);
+  await other.locator('#accountPass').fill(syncPass);
+  await other.locator('#signIn').click();
+  await expect(other.locator('#status')).toContainText('Signed in');
+  await other.locator('#accountPass').fill(syncPass);
+  await other.locator('#syncNow').click();
+  await expect(other.locator('#status')).toContainText('Sync complete');
+  await expect(other.getByText('My workspace theme is dark.')).toBeVisible();
+  await other.locator('#accountPass').fill(syncPass);
+  await other.locator('#deleteAccount').click();
+  await expect(other.locator('#status')).toContainText('Account deleted');
+  await other.close();
+});
+test('csp allows only the configured sync origin',async({page})=>{
+  await page.goto(url);
+  const blocked=await page.evaluate(async()=>{
+    try{await fetch('http://127.0.0.1:8787/health');return false;}
+    catch{return true;}
+  });
+  expect(blocked).toBe(true);
+  await page.locator('#syncUrl').fill('http://127.0.0.1:8787');
+  await page.locator('#saveSyncUrl').click();
+  await page.waitForURL(url);
+  const allowed=await page.evaluate(async()=>{
+    const res=await fetch('http://127.0.0.1:8787/health');
+    return res.ok;
+  });
+  expect(allowed).toBe(true);
+  const other=await page.evaluate(async()=>{
+    try{await fetch('https://example.com');return false;}
+    catch{return true;}
+  });
+  expect(other).toBe(true);
+});

@@ -3,20 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <script src="csp.js"></script>
   <title>Memory.Vault</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="vault.js"></script>
   <script defer src="portable.js"></script>
   <script defer src="imports.js"></script>
+  <script defer src="sync.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body><main>
   <header>
-    <div class="eyebrow">LOCAL ONLY &nbsp; / &nbsp; EXPERIMENTAL</div>
+    <div class="eyebrow">LOCAL FIRST &nbsp; / &nbsp; EXPERIMENTAL</div>
     <h1>Memory<span>.</span>Vault</h1>
     <p>Keep your conversations. Choose what travels with you.</p>
-    <small>Use synthetic data until independent security review. No automatic saves.</small>
+    <small>Use synthetic data until independent security review. No automatic saves. Accounts are optional.</small>
   </header>
   <div class="bar">
     <span id="status" role="status" aria-live="polite">Ready. Try the sample or open an archive.</span>
@@ -67,6 +68,33 @@
       </details>
     </section>
   </div>
+  <section id="syncBox">
+    <h2>Optional account sync</h2>
+    <p>The app still works with no account. Sync is off until you set a server URL. GitHub Pages cannot host that server; the owner runs the Memory.Vault sync server from this repository.</p>
+    <label for="syncUrl">Sync server URL</label>
+    <input id="syncUrl" maxlength="256" autocomplete="off" placeholder="https://sync.example.com">
+    <small>Leave empty for local-only use. After saving a URL the page reloads so the browser can allow that origin only.</small>
+    <div class="actions"><button class="quiet" id="saveSyncUrl">Save sync URL</button><button class="quiet" id="clearSyncUrl">Use local only</button></div>
+    <label for="accountUser">Account username</label>
+    <input id="accountUser" maxlength="32" autocomplete="username">
+    <label for="accountPass">Account passphrase (12+ characters)</label>
+    <input id="accountPass" type="password" autocomplete="off">
+    <label for="accountPassConfirm">Confirm account passphrase when creating an account or changing it</label>
+    <input id="accountPassConfirm" type="password" autocomplete="off">
+    <label class="check"><input id="staySignedIn" type="checkbox"> Stay signed in on this browser</label>
+    <p class="warn">A forgotten account passphrase cannot be recovered. The server never receives the passphrase or the encryption key, so synced data cannot be reset by the owner.</p>
+    <p id="syncStatus">Not signed in. Local-only use does not need this section.</p>
+    <div class="actions">
+      <button id="createAccount">Create account</button>
+      <button class="quiet" id="signIn">Sign in</button>
+      <button class="quiet" id="syncNow">Sync now</button>
+    </div>
+    <div class="actions">
+      <button class="quiet" id="changeAccountPass">Change account passphrase</button>
+      <button class="quiet" id="signOut">Sign out</button>
+      <button class="danger" id="deleteAccount">Delete account</button>
+    </div>
+  </section>
   <section>
     <h2>Conversation library <span id="count"></span></h2>
     <label for="query">Search messages</label>
@@ -106,7 +134,7 @@
     <pre id="preview"></pre>
     <button class="quiet" id="handoff">Download context JSON</button>
   </section>
-  <footer>Everything stays in this tab until you save or download. Erasing a local save leaves downloaded copies unchanged.</footer>
+  <footer>Everything stays in this tab until you save, download or choose optional sync. Erasing a local save leaves downloaded copies unchanged. Deleting an account removes that account’s synced ciphertext.</footer>
 </main>
 <dialog id="reviewImport" aria-labelledby="reviewTitle">
   <h2 id="reviewTitle">Review import</h2>
