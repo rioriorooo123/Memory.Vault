@@ -53,6 +53,15 @@ async function signup(base, username, key = authKey()) {
   return { ...created, key, authSalt, encSalt };
 }
 
+test("usernames may include hyphens and reject other punctuation", async () => {
+  await withServer({}, async ({ base }) => {
+    const created = await signup(base, "device-b");
+    assert.equal(created.status, 201);
+    const bad = await signup(base, "no spaces");
+    assert.equal(bad.status, 400);
+  });
+});
+
 test("health and cors allow github pages and localhost only", async () => {
   await withServer({}, async ({ base }) => {
     const health = await req(base, "/health");

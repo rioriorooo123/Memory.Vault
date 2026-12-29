@@ -20,6 +20,7 @@ test('synthetic archive workflow',async({page})=>{
  await page.locator('#file').setInputFiles(path);
  await page.getByLabel('Backup passphrase').fill('synthetic passphrase');
  await page.getByRole('button',{name:'Import / unlock'}).click();
+ await page.locator('#exactRestore').click();
  await expect(page.getByText('My workspace theme is dark.')).toBeVisible();
  await page.getByRole('button',{name:'Remove from session'}).click();
  await expect(page.locator('#count')).toHaveText('0 / 0');
@@ -67,6 +68,8 @@ test('network-blocked provider imports, repeats, scoped review and inert profile
   // WebKit's simulated offline mode also interferes with local file selection.
   const requests=[];
   await page.context().route(/^https?:/,route=>{
+    const target=route.request().url();
+    if(target.startsWith(url)||target.startsWith('blob:'))return route.continue();
     requests.push(route.request().resourceType());
     return route.abort('internetdisconnected');
   });
@@ -118,8 +121,9 @@ test('local encryption, restart, correction, lock and erase',async({page})=>{
   expect(stored).not.toContain(pass);
   await page.reload();
   await expect(page.locator('#count')).toHaveText('0 / 0');
+  await expect(page.locator('#status')).toContainText('local save exists');
   await unlock(page,'incorrect passphrase');
-  await expect(page.locator('#status')).toContainText('No changes');
+  await expect(page.locator('#status')).toContainText('Wrong passphrase');
   await unlock(page);
   await expect(page.locator('#preview')).toContainText('light');
   await expect(page.locator('#preview')).not.toContainText('dark');
@@ -149,7 +153,7 @@ test('reject tampering without losing the open session',async({page})=>{
   });
   await page.locator('#password').fill(pass);
   await importData(page,box);
-  await expect(page.locator('#status')).toContainText('No changes');
+  await expect(page.locator('#status')).toContainText('Wrong passphrase');
   await expect(page.locator('#count')).toHaveText('1 / 1');
 });
 test('a stale tab cannot overwrite a newer local snapshot',async({page,context})=>{
@@ -171,7 +175,7 @@ test('a stale tab cannot overwrite a newer local snapshot',async({page,context})
   await save(page);
   await expect(page.locator('#status')).toContainText('complete');
   await save(tab);
-  await expect(tab.locator('#status')).toContainText('unchanged');
+  await expect(tab.locator('#status')).toContainText('Another tab changed');
   await unlock(tab);
   await expect(tab.locator('#count')).toHaveText('0 / 0');
 });
@@ -313,10 +317,10 @@ test('reimport applies a newer conversation title after review',async({page})=>{
   const original=[{role:'user',content:'Keep this turn',title:'Original title',id:'m1',conversation_id:'c1'}];
   const renamed=[{role:'user',content:'Keep this turn',title:'Updated title',id:'m1',conversation_id:'c1'}];
   await importData(page,original);
-  await expect(page.getByText('Original title')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Original title · local'})).toBeVisible();
   await importData(page,renamed,'metadata updates');
-  await expect(page.getByText('Updated title')).toBeVisible();
-  await expect(page.getByText('Original title')).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Updated title · local'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Original title · local'})).toHaveCount(0);
   await expect(page.getByText('Keep this turn')).toBeVisible();
 });
 test('optional encrypted account sync stays off until configured and round-trips',async({page,browser})=>{
@@ -328,16 +332,15 @@ test('optional encrypted account sync stays off until configured and round-trips
   await page.locator('#demo').click();
   await page.locator('#syncUrl').fill('http://127.0.0.1:8787');
   await page.locator('#saveSyncUrl').click();
-  await page.waitForURL(url);
+  await expect(page.locator('#status')).toContainText('Sync URL saved');
   await expect(page.locator('#syncUrl')).toHaveValue('http://127.0.0.1:8787');
   const user='user'+Date.now()+Math.floor(Math.random()*1000);
   await page.locator('#accountUser').fill(user);
   await page.locator('#accountPass').fill(syncPass);
   await page.locator('#accountPassConfirm').fill(syncPass);
   await page.locator('#createAccount').click();
-  await expect(page.locator('#status')).toContainText('Account created');
+  await expect(page.locator('#status')).toContainText('Sync complete');
   await page.locator('#demo').click();
-  await page.locator('#accountPass').fill(syncPass);
   await page.locator('#syncNow').click();
   await expect(page.locator('#status')).toContainText('Sync complete');
   await expect(page.locator('#syncStatus')).toContainText('Last sync');
@@ -348,13 +351,10 @@ test('optional encrypted account sync stays off until configured and round-trips
   await other.goto(url);
   await other.locator('#syncUrl').fill('http://127.0.0.1:8787');
   await other.locator('#saveSyncUrl').click();
-  await other.waitForURL(url);
+  await expect(other.locator('#status')).toContainText('Sync URL saved');
   await other.locator('#accountUser').fill(user);
   await other.locator('#accountPass').fill(syncPass);
   await other.locator('#signIn').click();
-  await expect(other.locator('#status')).toContainText('Signed in');
-  await other.locator('#accountPass').fill(syncPass);
-  await other.locator('#syncNow').click();
   await expect(other.locator('#status')).toContainText('Sync complete');
   await expect(other.getByText('My workspace theme is dark.')).toBeVisible();
   await other.locator('#accountPass').fill(syncPass);
@@ -362,24 +362,162 @@ test('optional encrypted account sync stays off until configured and round-trips
   await expect(other.locator('#status')).toContainText('Account deleted');
   await other.close();
 });
-test('csp allows only the configured sync origin',async({page})=>{
+test('csp allows https and local sync checks without a reload',async({page})=>{
+  const external=[];
+  page.on('request',r=>{if(!r.url().startsWith(url)&&!r.url().startsWith('blob:'))external.push(r.url())});
   await page.goto(url);
-  const blocked=await page.evaluate(async()=>{
-    try{await fetch('http://127.0.0.1:8787/health');return false;}
-    catch{return true;}
-  });
-  expect(blocked).toBe(true);
+  expect(external).toEqual([]);
   await page.locator('#syncUrl').fill('http://127.0.0.1:8787');
   await page.locator('#saveSyncUrl').click();
-  await page.waitForURL(url);
+  await expect(page.locator('#status')).toContainText('Sync URL saved');
   const allowed=await page.evaluate(async()=>{
     const res=await fetch('http://127.0.0.1:8787/health');
     return res.ok;
   });
   expect(allowed).toBe(true);
   const other=await page.evaluate(async()=>{
-    try{await fetch('https://example.com');return false;}
+    try{await fetch('http://example.com');return false;}
     catch{return true;}
   });
   expect(other).toBe(true);
 });
+test('sync keeps an edited memory and approval on a second device',async({page,browser})=>{
+  test.setTimeout(180000);
+  page.on('dialog',d=>d.accept());
+  const syncPass='synthetic sync passphrase';
+  await page.goto(url);
+  await page.locator('#demo').click();
+  await page.getByText('Use as memory').click();
+  await page.locator('#subject').fill('theme');
+  await page.locator('#value').fill('dark');
+  await page.locator('#approve').click();
+  await page.locator('#syncUrl').fill('http://127.0.0.1:8787');
+  await page.locator('#saveSyncUrl').click();
+  await expect(page.locator('#status')).toContainText('Sync URL saved');
+  const user='edit'+Date.now()+Math.floor(Math.random()*1000);
+  await page.locator('#accountUser').fill(user);
+  await page.locator('#accountPass').fill(syncPass);
+  await page.locator('#accountPassConfirm').fill(syncPass);
+  await page.locator('#createAccount').click();
+  await expect(page.locator('#status')).toContainText('Sync complete');
+  const other=await browser.newPage();
+  other.on('dialog',d=>d.accept());
+  await other.goto(url);
+  await other.locator('#syncUrl').fill('http://127.0.0.1:8787');
+  await other.locator('#saveSyncUrl').click();
+  await expect(other.locator('#status')).toContainText('Sync URL saved');
+  await other.locator('#accountUser').fill(user);
+  await other.locator('#accountPass').fill(syncPass);
+  await other.locator('#signIn').click();
+  await expect(other.locator('#preview')).toContainText('dark');
+  await page.getByRole('button',{name:'Edit',exact:true}).click();
+  await page.locator('#value').fill('light');
+  await page.locator('#approve').click();
+  await page.locator('#syncNow').click();
+  await expect(page.locator('#status')).toContainText('Sync complete');
+  await other.locator('#syncNow').click();
+  await expect(other.locator('#status')).toContainText('Sync complete');
+  await expect(other.locator('#preview')).toContainText('light');
+  await expect(other.locator('#preview')).not.toContainText('dark');
+  await other.locator('#accountPass').fill(syncPass);
+  await other.locator('#deleteAccount').click();
+  await other.close();
+});
+test('account passphrase fields can be shown and weak secrets warn',async({page})=>{
+  await page.goto(url);
+  await page.locator('#accountPass').fill('aaaaaaaaaaaa');
+  await expect(page.locator('#accountPassHint')).toContainText('easy to guess');
+  await page.locator('#toggleAccountPass').click();
+  await expect(page.locator('#accountPass')).toHaveAttribute('type','text');
+  await expect(page.locator('#accountPassNew')).toHaveAttribute('type','text');
+});
+
+test('search ignores accents, finds memories and can filter by provider',async({page})=>{
+  page.on('dialog',d=>d.accept());
+  await page.goto(url);
+  await importData(page,'chatgpt','ChatGPT');
+  await importData(page,[{role:'user',content:'Crème brûlée',title:'Café notes',id:'m1',conversation_id:'c1'}]);
+  await page.getByText('Crème brûlée').locator('xpath=ancestor::article').getByRole('button',{name:'Use as memory'}).click();
+  await page.locator('#subject').fill('dessert');
+  await page.locator('#value').fill('creme brulee');
+  await page.locator('#approve').click();
+  await page.getByRole('searchbox').fill('creme');
+  await expect(page.locator('#results')).toContainText('Crème brûlée');
+  await expect(page.locator('#results')).toContainText('dessert');
+  await page.locator('#filterProvider').selectOption('chatgpt');
+  await expect(page.locator('#results')).not.toContainText('Crème brûlée');
+  await page.locator('#filterProvider').selectOption('local');
+  await expect(page.locator('#results')).toContainText('Crème brûlée');
+});
+test('encrypted backup can be restored exactly or reviewed in bulk',async({page})=>{
+  page.on('dialog',d=>d.accept());
+  await page.goto(url);
+  await page.locator('#demo').click();
+  await page.getByText('Use as memory').click();
+  await page.locator('#subject').fill('theme');
+  await page.locator('#value').fill('dark');
+  await page.locator('#approve').click();
+  await fillSavePass(page);
+  const [file]=await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button',{name:'Encrypted backup',exact:true}).click()
+  ]);
+  const path=await file.path();
+  await page.reload();
+  await page.locator('#file').setInputFiles(path);
+  await page.locator('#password').fill(pass);
+  await page.locator('#import').click();
+  await page.locator('#reviewRestore').click();
+  await page.locator('#acceptImport').click();
+  await expect(page.locator('#preview')).not.toContainText('dark');
+  await page.locator('#approveAll').click();
+  await expect(page.locator('#preview')).toContainText('dark');
+  await page.reload();
+  await page.locator('#file').setInputFiles(path);
+  await page.locator('#password').fill(pass);
+  await page.locator('#import').click();
+  await page.locator('#exactRestore').click();
+  await expect(page.locator('#preview')).toContainText('dark');
+});
+test('locked local save can be erased without unlocking',async({page})=>{
+  page.on('dialog',d=>d.accept());
+  await page.goto(url);
+  await page.locator('#demo').click();
+  await fillSavePass(page);
+  await page.locator('#persist').click();
+  await expect(page.locator('#status')).toContainText('save complete');
+  await page.reload();
+  await expect(page.locator('#status')).toContainText('local save exists');
+  await page.getByText('Export or erase').click();
+  await page.locator('#erase').click();
+  await expect(page.locator('#status')).toContainText('erased');
+  await unlock(page);
+  await expect(page.locator('#status')).toContainText('No local save');
+});
+test('whole conversations can be deleted from the grouped library',async({page})=>{
+  page.on('dialog',d=>d.accept());
+  await page.goto(url);
+  await importData(page,'chatgpt','ChatGPT');
+  await expect(page.locator('#count')).toHaveText('3 / 3');
+  await page.getByRole('button',{name:'Delete conversation'}).click();
+  await expect(page.locator('#count')).toHaveText('0 / 0');
+});
+test('import errors name the problem and failed saves do not claim success',async({page})=>{
+  await page.goto(url);
+  await page.locator('#file').setInputFiles({name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('not an export')});
+  await page.locator('#import').click();
+  await expect(page.locator('#status')).toContainText('not supported');
+  await page.locator('#demo').click();
+  await page.locator('#persist').click();
+  await expect(page.locator('#status')).toContainText('12 characters');
+  await expect(page.locator('#status')).not.toContainText('Save unchanged');
+});
+test('auto-lock controls are available and default to 15 minutes',async({page})=>{
+  await page.goto(url);
+  await expect(page.locator('#lockMinutes')).toHaveValue('15');
+  await page.locator('#lockMinutes').selectOption('0');
+  await expect(page.locator('#lockMinutes')).toHaveValue('0');
+  await page.locator('#lockHidden').check();
+  await expect(page.locator('#lockHidden')).toBeChecked();
+});
+
