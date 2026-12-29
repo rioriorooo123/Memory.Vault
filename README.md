@@ -1,6 +1,6 @@
 # Memory.Vault
 
-Keep a searchable text archive and decide which memories and communication preferences to carry into a new chat. The app runs in your browser without an account, API key, model or external runtime dependency.
+Keep a searchable text archive and decide which memories and communication preferences to carry into a new chat. The app runs in your browser without an account, API key, model or external runtime dependency. Optional accounts and end-to-end encrypted sync are available after you point the app at a Memory.Vault sync server from this repository.
 
 **Experimental. Use invented data until independent security review.** Read [the threat model](SECURITY.md) before trying storage or exports.
 
@@ -11,6 +11,12 @@ Keep a searchable text archive and decide which memories and communication prefe
 3. Enter a unique passphrase of at least 12 characters, confirm it, and choose **Save locally**. Use **Show** if you need to check the typing. Very weak passphrases such as repeated characters produce a warning; you can still continue. Lock the tab, reload, enter the passphrase again and choose **Unlock local**. Check that the approved value and tone returned.
 4. Edit the memory or forget it. The tab warns before closing with unsaved changes. Save again to persist the change. Each local save keeps the previous three encrypted snapshots under **Previous local saves**. Make a separate **Encrypted backup** before clearing browser storage. Losing the passphrase or every copy can mean losing the entire archive.
 5. In a fresh session choose the downloaded file, enter the passphrase and select **Import / unlock**. Review imported memories and profiles before approving. Open your latest local save first when merging older files so its deletion history applies.
+
+## Optional account sync
+
+Local-only use needs no account and makes no network requests. To try sync, run the server in [`server/`](server/README.md), then in the app save **Sync server URL** as `http://127.0.0.1:8787`. The page reloads so the browser can allow that origin. Create an account or sign in with a username and a separate account passphrase of at least 12 characters. **Sync now** encrypts records on this device, uploads ciphertext, pulls remote records, and merges with the existing import rules. Conflicts keep the current session value. Deletions from either side stay deleted.
+
+Stay signed in stores only a session token, username and salts. The passphrase and encryption key stay in memory for that action and are not written to storage. A forgotten account passphrase cannot be recovered: the server never receives the passphrase or key, so nobody can reset the synced vault. GitHub Pages cannot run the sync server. Deploy [`server/`](server/README.md) on a host that can run Node.js 22 or Docker, put HTTPS in front of it, then save that `https://` URL in the app.
 
 ## Import compatibility
 
@@ -38,6 +44,6 @@ The file cap is 30 MiB. Decoded content and the combined working archive are lim
 
 ## Verify changes
 
-Use Node.js 22 or newer. Run `node --test test.js` and `node benchmark.cjs`. To reproduce the browser workflow, stop the local server, install `npm install --no-save --ignore-scripts @playwright/test@1.56.1`, run `npx playwright install chromium firefox webkit` and then `npx playwright test`. See [Actions](../../actions) for run results.
+Use Node.js 22 or newer. Run `node --test test.js server/test.js` and `node benchmark.cjs`. To reproduce the browser workflow, stop the local server, install `npm install --no-save --ignore-scripts @playwright/test@1.56.1`, run `npx playwright install chromium firefox webkit` and then `npx playwright test`. Browser tests start both the static app and a local sync server. See [Actions](../../actions) for run results.
 
 See the [schema](portable.schema.json) and [roadmap](ROADMAP.md) for the interchange example, storage estimates, compatibility gates and future work. Contribute synthetic examples only. Never submit personal exports, screenshots, private profiles, passphrases or keys. [MIT license](LICENSE).
