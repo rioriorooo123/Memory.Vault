@@ -107,7 +107,7 @@ test("approve, correct, restore stale backup, forget and scope",()=>{
   const removed=P.forget(s,records[2]);
   const clean=P.merge(P.restore(P.snapshot(removed)),s.records).next;
   assert.equal(P.retrieve(clean.records,"studio").memories.length,0);
-  assert.equal(clean.records[0].active_leaf,null);
+  assert.equal(clean.records[0].active_leaf,"demo:c:a");
   assert.equal(P.retrieve(s.records,"studio","",50).profile,null);
 });
 test("source integrity, invalid profiles, scope and aggregate caps",()=>{
@@ -129,6 +129,45 @@ test("optional counts in earlier manifests, standalone profile and portable roun
   assert.deepEqual((await I.read(JSON.stringify(profile))).records,[profile]);
   assert.deepEqual(P.parsePortable(P.portable(bundle)).records,bundle);
   assert.throws(()=>P.parsePortable(P.portable(bundle).replace('"profiles":1','"profiles":0')));
+});
+test("passphrase strength flags short and trivial secrets without blocking ordinary phrases",()=>{
+  assert.equal(v.passphraseStrength("short"),"short");
+  assert.equal(v.passphraseStrength("aaaaaaaaaaaa"),"weak");
+  assert.equal(v.passphraseStrength("abababababab"),"weak");
+  assert.equal(v.passphraseStrength("123456789012"),"weak");
+  assert.equal(v.passphraseStrength("abcdefghijkl"),"weak");
+  assert.equal(v.passphraseStrength("synthetic passphrase"),"ok");
+});
+test("forgetting a message reparents children and keeps a surviving active branch",()=>{
+  const chain=[conv,msg("a",null),msg("b","demo:c:a"),{...msg("d","demo:c:b"),id:"demo:c:d",source_id:"d"}];
+  const branched={...conv,active_leaf:"demo:c:d"};
+  const start=P.merge(P.empty(),[branched,...chain.slice(1)]).next;
+  const withoutMiddle=P.forget(start,chain[2]);
+  const child=withoutMiddle.records.find(r=>r.id==="demo:c:d");
+  assert.equal(child.parent_id,"demo:c:a");
+  assert.equal(withoutMiddle.records[0].active_leaf,"demo:c:d");
+  const withoutLeaf=P.forget(start,chain[3]);
+  assert.equal(withoutLeaf.records.find(r=>r.type==="conversation").active_leaf,"demo:c:b");
+  assert.equal(withoutLeaf.records.some(r=>r.id==="demo:c:d"),false);
+  const withoutRoot=P.forget(P.merge(P.empty(),records).next,records[1]);
+  assert.equal(withoutRoot.records.find(r=>r.id==="demo:c:b").parent_id,null);
+  assert.equal(withoutRoot.records.find(r=>r.id==="demo:c:c").parent_id,null);
+  assert.equal(withoutRoot.records.find(r=>r.type==="conversation").active_leaf,"demo:c:b");
+});
+test("reimport updates conversation title and active branch without overwriting edited messages",()=>{
+  const start=P.merge(P.empty(),records).next;
+  const edited=start.records.map(r=>r.id==="demo:c:b"?{...r,parts:[{kind:"text",text:"Edited locally"}]}:r);
+  const local={records:edited,deleted:[]};
+  const incoming=[{...conv,title:"Renamed thread",active_leaf:"demo:c:c"},...records.slice(1)];
+  const m=P.merge(local,incoming);
+  assert.equal(m.updated,1);
+  assert.equal(m.conflicts,1);
+  assert.equal(m.next.records.find(r=>r.type==="conversation").title,"Renamed thread");
+  assert.equal(m.next.records.find(r=>r.type==="conversation").active_leaf,"demo:c:c");
+  assert.equal(m.next.records.find(r=>r.id==="demo:c:b").parts[0].text,"Edited locally");
+  const again=P.merge(m.next,incoming);
+  assert.equal(again.updated,0);
+  assert.equal(again.conflicts,1);
 });
 test("offline gzip works on multiple chunks without Blob I/O",async()=>{
   const data=new Uint8Array(150000).map((_,i)=>i%251);

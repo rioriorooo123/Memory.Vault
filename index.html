@@ -45,11 +45,22 @@
     <section>
       <h2>Encrypted storage</h2>
       <label for="password">Backup passphrase (12+ characters)</label>
-      <input id="password" type="password" autocomplete="off">
-      <small>Enter before saving or unlocking. A lost passphrase cannot be recovered.</small>
+      <div class="pass-row">
+        <input id="password" type="password" autocomplete="off">
+        <button type="button" class="quiet" id="togglePassword" aria-pressed="false" aria-controls="password passwordConfirm">Show</button>
+      </div>
+      <label for="passwordConfirm">Confirm passphrase when saving</label>
+      <input id="passwordConfirm" type="password" autocomplete="off">
+      <p id="passHint" hidden></p>
+      <small>Enter before saving or unlocking. Confirm the passphrase when creating a save. A lost passphrase cannot be recovered.</small>
       <div class="actions"><button id="persist">Save locally</button><button class="quiet" id="unlock">Unlock local</button>
       <button class="quiet" id="save">Encrypted backup</button></div>
       <p id="storage">Use the same browser and address to reopen a local save.</p>
+      <details id="historyBox" hidden>
+        <summary>Previous local saves</summary>
+        <p>Each local save keeps the last three encrypted snapshots. Restoring one replaces this session; save again to make it current.</p>
+        <div id="history"></div>
+      </details>
       <details><summary>Export or erase</summary>
         <p>Portable JSONL contains plaintext, including pending records. Deletion history stays in encrypted saves.</p>
         <div class="actions"><button class="quiet" id="plain">Export JSONL</button><button class="danger" id="erase">Erase local save</button></div>
@@ -100,7 +111,7 @@
 <dialog id="reviewImport" aria-labelledby="reviewTitle">
   <h2 id="reviewTitle">Review import</h2>
   <p id="report"></p>
-  <p>Earlier files can include forgotten data. Imported memories and profiles need review. Conflicting records will keep their existing values.</p>
+  <p>Earlier files can include forgotten data. Imported memories and profiles need review. Conflicting message text keeps the existing value. Newer conversation titles and active branches from the file are applied if you confirm.</p>
   <div class="actions">
     <button id="acceptImport">Confirm import</button>
     <button class="quiet" id="cancelImport">Cancel</button>
