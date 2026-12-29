@@ -21,4 +21,9 @@ article,pre,#origin,#status{overflow-wrap:anywhere}
 #origin{max-height:150px;overflow:auto;white-space:pre-wrap}
 #error{color:#ffb8b0}
 #storage,small{font-size:14px;color:#bbcad9}
+.pass-row{display:flex;gap:8px;align-items:center}
+.pass-row input{flex:1}
+.pass-row button{flex-shrink:0}
+#passHint{margin:8px 0 0;color:#f0c36a;font-size:14px}
+#history article{padding:12px 0}
 @media(max-width:760px){.grid{display:block}main{padding:16px 12px}section{padding:16px}.bar{font-size:14px}button{font-size:14px}}

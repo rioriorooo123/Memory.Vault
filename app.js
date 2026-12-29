@@ -2,9 +2,10 @@
 const $=id=>document.getElementById(id);
 const setStatus=t=>{$("status").textContent=t;};
 const P=Portable;
-let state=P.empty(), revision=null, busy=false, dirty=false, limit=50, itemLimit=30;
+let state=P.empty(), revision=null, busy=false, dirty=false, limit=50, itemLimit=30, persistent=false;
 const scope=()=>$("scope").value.trim()||"default";
 const pass=()=>$("password").value;
+const HISTORY_LIMIT=3;
 const element=(tag,label)=>{const e=document.createElement(tag);e.textContent=label;return e;};
 function button(label,action){
   const b=element("button",label);
@@ -20,6 +21,15 @@ function download(name,text){
 function plaintext(name,data){
   if(confirm("Download unencrypted text? Anyone with this file can read it."))download(name,data);
 }
+function requestPersistence(){
+  try{
+    if(!navigator.storage?.persist)return;
+    navigator.storage.persist().then(ok=>{
+      persistent=!!ok;
+      if($("storage"))render();
+    }).catch(()=>{persistent=false;});
+  }catch{persistent=false;}
+}
 // Compare revisions inside one transaction to avoid overwriting another tab's save.
 function local(action,box){
   return new Promise((resolve,reject)=>{
@@ -28,15 +38,28 @@ function local(action,box){
     req.onerror=()=>reject(req.error);
     req.onblocked=()=>reject(Error("Storage blocked"));
     req.onsuccess=()=>{
-      const db=req.result,tx=db.transaction("snapshots",action==="read"?"readonly":"readwrite");
+      const readonly=action==="read"||action==="history";
+      const db=req.result,tx=db.transaction("snapshots",readonly?"readonly":"readwrite");
       const store=tx.objectStore("snapshots"),get=store.get("current");
       let result;
       get.onsuccess=()=>{
-        result=get.result;
-        if(action==="read")return;
-        if((result?.revision??null)!==revision){tx.abort();return;}
-        if(action==="erase"){store.delete("current");result=null;}
-        else{result={revision:crypto.randomUUID(),box};store.put(result,"current");}
+        const current=get.result;
+        if(action==="read"){result=current;return;}
+        if(action==="history"){
+          const history=store.get("history");
+          history.onsuccess=()=>{result={current,history:history.result??[]};};
+          return;
+        }
+        if((current?.revision??null)!==revision){tx.abort();return;}
+        if(action==="erase"){store.delete("current");store.delete("history");result=null;return;}
+        const history=store.get("history");
+        history.onsuccess=()=>{
+          const previous=history.result??[];
+          const nextHistory=current?[{revision:current.revision,box:current.box,savedAt:current.savedAt??null},...previous].slice(0,HISTORY_LIMIT):previous;
+          result={revision:crypto.randomUUID(),box,savedAt:Date.now()};
+          store.put(result,"current");
+          store.put(nextHistory,"history");
+        };
       };
       tx.oncomplete=()=>{db.close();resolve(result);};
       tx.onabort=()=>{db.close();reject(Error("Local save unavailable or changed"));};
@@ -56,6 +79,9 @@ function run(id,fn){
         "No changes made. Check the file, limits, local save and passphrase.");
     }finally{
       $("password").value="";
+      $("passwordConfirm").value="";
+      hidePasswords();
+      updatePassHint();
       document.querySelector("main").inert=false;
       $("file").disabled=false;
       $("status").setAttribute("aria-busy","false");
@@ -101,21 +127,85 @@ function showItems(){
 }
 function render(){
   showMessages();showItems();
-  $("storage").textContent=(revision?"Local save unlocked. ":"Session only. ")+(dirty?"Unsaved changes. ":"")+"Use the same browser and address to reopen a local save.";
+  $("storage").textContent=(revision?"Local save unlocked. ":"Session only. ")+(dirty?"Unsaved changes. ":"")+(persistent?"Browser storage is marked persistent. ":"")+"Use the same browser and address to reopen a local save.";
+  refreshHistory();
 }
 function change(next,notice){
   state=next;dirty=true;render();setStatus(notice);
 }
+function linkedMemories(r){
+  return r.type==="message"?state.records.filter(x=>x.type==="memory"&&x.source_ids.includes(r.id)):[];
+}
 function remove(r){
-  if(r.type!=="message"&&!confirm("Forget this item? Earlier backups will stay unchanged."))return;
-  try{change(P.forget(state,r),"Removed with any linked facts. Save locally to keep this change.");}
+  if(r.type==="message"){
+    const linked=linkedMemories(r);
+    const extra=linked.length?" This also forgets "+linked.length+" linked memor"+(linked.length===1?"y":"ies")+".":"";
+    if(!confirm("Remove this message from the session?"+extra+" Earlier backups will stay unchanged."))return;
+  }else if(!confirm("Forget this item? Earlier backups will stay unchanged."))return;
+  try{change(P.forget(state,r),r.type==="message"?"Message removed. Save locally to keep this change.":"Removed. Save locally to keep this change.");}
   catch{setStatus("Removal failed. Check storage limits.");}
+}
+function hidePasswords(){
+  $("password").type="password";
+  $("passwordConfirm").type="password";
+  $("togglePassword").textContent="Show";
+  $("togglePassword").setAttribute("aria-pressed","false");
+}
+function updatePassHint(){
+  const hint=$("passHint"),value=pass();
+  if(!value){hint.hidden=true;hint.textContent="";return;}
+  const level=Vault.passphraseStrength(value);
+  if(level==="short"){hint.hidden=false;hint.textContent="Use at least 12 characters.";return;}
+  if(level==="weak"){hint.hidden=false;hint.textContent="This passphrase looks easy to guess. A longer unique phrase is safer.";return;}
+  hint.hidden=true;hint.textContent="";
 }
 function reset(){
   state=P.empty();revision=null;dirty=false;limit=50;itemLimit=30;
   for(const e of document.querySelectorAll("input,textarea"))e.value=e.defaultValue;
   $("origin").textContent="";$("approve").onclick=null;
+  hidePasswords();updatePassHint();
   render();setStatus("Session cleared. Local saves and downloaded files are unchanged.");
+}
+async function refreshHistory(){
+  try{
+    const info=await local("history");
+    const items=info?.history??[];
+    $("historyBox").hidden=!items.length;
+    const root=$("history");root.replaceChildren();
+    items.forEach((item,i)=>{
+      const article=element("article",""),when=item.savedAt?new Date(item.savedAt).toLocaleString():"Earlier save";
+      article.append(element("strong","Previous save "+(i+1)+" · "+when),button("Restore this save",()=>restoreHistory(i)));
+      root.append(article);
+    });
+  }catch{$("historyBox").hidden=true;}
+}
+async function restoreHistory(index){
+  if(busy)return;
+  busy=true;
+  $("file").disabled=true;
+  $("status").setAttribute("aria-busy","true");
+  document.querySelector("main").inert=true;
+  try{
+    const info=await local("history");
+    const item=info?.history?.[index];
+    if(!item){setStatus("That previous save is no longer available.");return;}
+    const next=P.restore(await Vault.decrypt(item.box,pass()));
+    if(dirty&&!confirm("Replace this session with the previous save? Unsaved changes will be lost."))return;
+    const currentRevision=info.current?.revision??null;
+    reset();state=next;revision=currentRevision;dirty=true;render();
+    setStatus("Previous save restored into this session. Save locally to make it current.");
+  }catch{
+    setStatus("No changes made. Check the file, limits, local save and passphrase.");
+  }finally{
+    $("password").value="";
+    $("passwordConfirm").value="";
+    hidePasswords();
+    updatePassHint();
+    document.querySelector("main").inert=false;
+    $("file").disabled=false;
+    $("status").setAttribute("aria-busy","false");
+    busy=false;
+  }
 }
 function edit(r){
   const voice=r.type==="profile";
@@ -186,8 +276,8 @@ async function stage(input){
   const base=!revision&&!state.records.length&&!state.deleted.length&&input.deleted?{...state,deleted:input.deleted}:state;
   const m=P.merge(base,input.records);
   const report=input.format+" · "+m.added+" new records, "+m.duplicates+" repeats, "+m.conflicts+
-    " conflicts (existing kept), "+m.blocked+" blocked by deletions, "+input.skipped+" skipped parts.";
-  if((m.conflicts||input.skipped||input.deleted?.length||input.records.some(P.review))&&
+    " conflicts (existing kept), "+(m.updated??0)+" metadata updates, "+m.blocked+" blocked by deletions, "+input.skipped+" skipped parts.";
+  if((m.conflicts||m.updated||input.skipped||input.deleted?.length||input.records.some(P.review))&&
     !await reviewImport(report)){
     setStatus("Import cancelled. Session unchanged.");
     return;
@@ -200,17 +290,28 @@ run("demo",async()=>{
   const m=P.merge(state,f.records);
   change(m.next,m.blocked?"Sample was previously removed. Clear the session to try again.":"Synthetic example loaded.");
 });
+function readyToEncrypt(){
+  if(pass().length<12){setStatus("Use at least 12 characters.");return false;}
+  if(pass()!==$("passwordConfirm").value){setStatus("Passphrase confirmation does not match.");return false;}
+  if(Vault.passphraseStrength(pass())==="weak"&&!confirm("This passphrase looks easy to guess. Continue anyway?")){
+    setStatus("Save cancelled.");return false;
+  }
+  return true;
+}
 async function encrypt(){
   if(!state.records.length&&!state.deleted.length)throw Error("Empty session");
   return Vault.encrypt(P.snapshot(state),pass());
 }
 run("save",async()=>{
+  if(!readyToEncrypt())return;
   const box=await encrypt();
   download("memory.vault.json",JSON.stringify(box));setStatus("Encrypted backup prepared.");
 });
 run("persist",async()=>{
+  if(!readyToEncrypt())return;
   const box=await encrypt();
   if(revision&&!confirm("Replace the local save using the entered passphrase?"))return;
+  requestPersistence();
   const result=await local("write",box);
   revision=result.revision;dirty=false;render();setStatus("Encrypted local save complete.");
 });
@@ -226,4 +327,18 @@ run("erase",async()=>{
   if(!confirm("Permanently erase this browser save and clear this session?"))return;
   await local("erase");reset();setStatus("Local save erased. Downloaded copies remain.");
 });
+$("togglePassword").onclick=()=>{
+  const show=$("password").type==="password";
+  $("password").type=show?"text":"password";
+  $("passwordConfirm").type=show?"text":"password";
+  $("togglePassword").textContent=show?"Hide":"Show";
+  $("togglePassword").setAttribute("aria-pressed",show?"true":"false");
+};
+$("password").oninput=updatePassHint;
+window.addEventListener("beforeunload",event=>{
+  if(!dirty)return;
+  event.preventDefault();
+  event.returnValue="";
+});
+requestPersistence();
 render();
