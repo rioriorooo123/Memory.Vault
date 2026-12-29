@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Memory.Vault">
+  <rect width="64" height="64" rx="14" fill="#10151d"/>
+  <rect x="12" y="18" width="40" height="30" rx="6" fill="#19222e" stroke="#8edbc5" stroke-width="3"/>
+  <circle cx="32" cy="33" r="6" fill="#8edbc5"/>
+</svg>
