@@ -28,6 +28,13 @@ article,pre,#origin,#status{overflow-wrap:anywhere}
 .warn{color:#f0c36a}
 .check{display:flex;align-items:center;gap:8px;margin-top:12px}
 .check input{width:auto}
+select{width:100%;padding:12px;background:#10151d;color:inherit;border:1px solid #607083;border-radius:8px;font:inherit}
+.filters{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin-top:12px}
+.filters label{margin:0}
+.group{border-top:1px solid #354354;padding:12px 0}
+.group h3{margin:0 0 8px;font-size:16px}
+.thought{opacity:.85}
+@media(max-width:760px){.filters{grid-template-columns:1fr}}
 #syncStatus{color:#bbcad9}
 #history article{padding:12px 0}
 @media(max-width:760px){.grid{display:block}main{padding:16px 12px}section{padding:16px}.bar{font-size:14px}button{font-size:14px}}
